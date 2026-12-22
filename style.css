@@ -1,0 +1,940 @@
+/* ==========================================================================
+ПЕРЕМЕННЫЕ ТЕМЫ (тёмный исторический атлас + тёплый оранжевый акцент)
+========================================================================== */
+:root {
+--bg-deep: #050f1e;
+--bg-mid: #0a1b34;
+--bg-accent: #102a4e;
+​--glass-bg: rgba(9, 20, 38, 0.72);
+--glass-bg-strong: rgba(8, 18, 34, 0.88);
+--glass-border: rgba(148, 197, 255, 0.18);
+--glass-border-hover: rgba(148, 197, 255, 0.34);
+​--text-primary: #f8fafc;
+--text-secondary: #cbd5e1;
+--text-muted: #8fa3bf;
+​--accent-orange: #ff8a2b;
+--accent-orange-bright: #ffb35c;
+--accent-orange-glow: rgba(255, 138, 43, 0.58);
+--accent-cyan: #38bdf8;
+--accent-cyan-soft: rgba(56, 189, 248, 0.14);
+​--radius-sm: 10px;
+--radius-md: 16px;
+--radius-lg: 20px;
+​--shadow-glass: 0 18px 45px rgba(2, 8, 20, 0.52);
+--shadow-btn: 0 8px 24px rgba(2, 8, 20, 0.35);
+​--timeline-h-desktop: 146px;
+--timeline-h-mobile: 126px;
+​--transition-fast: 180ms ease;
+--transition-smooth: 320ms cubic-bezier(0.22, 1, 0.36, 1);
+}
+​/* ==========================================================================
+БАЗОВЫЙ СБРОС И ОБОЛОЧКА НА ВЕСЬ ЭКРАН
+========================================================================== */
+*,
+*::before,
+*::after {
+box-sizing: border-box;
+margin: 0;
+padding: 0;
+}
+​html,
+body {
+width: 100%;
+height: 100%;
+overflow: hidden;
+overscroll-behavior: none;
+background-color: var(--bg-deep);
+color: var(--text-primary);
+font-family: "Inter", -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, sans-serif;
+-webkit-font-smoothing: antialiased;
+text-rendering: optimizeLegibility;
+}
+​button {
+font-family: inherit;
+color: inherit;
+background: none;
+border: none;
+cursor: pointer;
+-webkit-tap-highlight-color: transparent;
+}
+​button:focus-visible {
+outline: 2px solid var(--accent-cyan);
+outline-offset: 2px;
+}
+​.app-shell {
+position: relative;
+width: 100vw;
+height: 100vh;
+height: 100dvh;
+overflow: hidden;
+background: radial-gradient(circle at 46% 42%, var(--bg-accent) 0%, var(--bg-mid) 46%, var(--bg-deep) 100%);
+}
+​/* ==========================================================================
+​1. ПОЛНОЭКРАННАЯ ОБЛАСТЬ КАРТЫ И ПЛАВНАЯ СЕТКА
+========================================================================== */
+.map-stage {
+position: absolute;
+inset: 0;
+width: 100%;
+height: 100%;
+overflow: hidden;
+isolation: isolate;
+}
+​/* Мелкая координатная сетка */
+.map-grid-bg {
+position: absolute;
+inset: -40px;
+background-image:
+linear-gradient(rgba(125, 179, 255, 0.055) 1px, transparent 1px),
+linear-gradient(90deg, rgba(125, 179, 255, 0.055) 1px, transparent 1px);
+background-size: 40px 40px;
+mask-image: radial-gradient(ellipse 88% 82% at 45% 46%, #000 45%, transparent 100%);
+-webkit-mask-image: radial-gradient(ellipse 88% 82% at 45% 46%, #000 45%, transparent 100%);
+animation: gridDrift 28s linear infinite;
+}
+​/* Крупные линии широт и долгот */
+.map-grid-major {
+position: absolute;
+inset: -160px;
+background-image:
+linear-gradient(rgba(147, 197, 253, 0.11) 1px, transparent 1px),
+linear-gradient(90deg, rgba(147, 197, 253, 0.11) 1px, transparent 1px);
+background-size: 160px 160px;
+mask-image: radial-gradient(ellipse 80% 76% at 44% 46%, #000 35%, transparent 100%);
+-webkit-mask-image: radial-gradient(ellipse 80% 76% at 44% 46%, #000 35%, transparent 100%);
+}
+​@keyframes gridDrift {
+from {
+transform: translate3d(0, 0, 0);
+}
+to {
+transform: translate3d(40px, 40px, 0);
+}
+}
+​/* Мягкое атмосферное свечение в центре будущей карты */
+.map-glow {
+position: absolute;
+inset: 0;
+pointer-events: none;
+background:
+radial-gradient(ellipse 52% 44% at 42% 44%, rgba(56, 189, 248, 0.12) 0%, transparent 72%),
+radial-gradient(ellipse 40% 34% at 62% 58%, rgba(255, 138, 43, 0.08) 0%, transparent 75%);
+}
+​/* Лёгкая виньетка по краям для глубины */
+.map-vignette {
+position: absolute;
+inset: 0;
+pointer-events: none;
+background: radial-gradient(ellipse 90% 85% at 50% 48%, transparent 55%, rgba(2, 7, 17, 0.72) 100%);
+}
+​/* Временная роза ветров в центре (исчезнет или отойдёт на фон на шаге 2) */
+.map-placeholder {
+position: absolute;
+top: 44%;
+left: 42%;
+transform: translate(-50%, -50%);
+display: flex;
+flex-direction: column;
+align-items: center;
+gap: 14px;
+color: rgba(148, 197, 255, 0.45);
+pointer-events: none;
+user-select: none;
+}
+​.compass-rose {
+width: clamp(140px, 20vw, 220px);
+height: clamp(140px, 20vw, 220px);
+animation: slowSpin 90s linear infinite;
+}
+​@keyframes slowSpin {
+from {
+transform: rotate(0deg);
+}
+to {
+transform: rotate(360deg);
+}
+}
+​.map-placeholder-label {
+font-size: 12px;
+font-weight: 500;
+letter-spacing: 0.1em;
+text-transform: uppercase;
+color: rgba(186, 214, 255, 0.46);
+background: rgba(9, 20, 38, 0.48);
+border: 1px solid rgba(148, 197, 255, 0.12);
+padding: 6px 14px;
+border-radius: 999px;
+}
+​.map-layer {
+position: absolute;
+inset: 0;
+width: 100%;
+height: 100%;
+}
+​/* ==========================================================================
+2. ВЕРХНИЙ ЛЕВЫЙ БЕЙДЖ ЭПОХИ И КНОПКИ УПРАВЛЕНИЯ
+========================================================================== */
+.hud-top-left {
+position: fixed;
+top: max(18px, env(safe-area-inset-top));
+left: max(18px, env(safe-area-inset-left));
+z-index: 30;
+display: flex;
+align-items: center;
+flex-wrap: wrap;
+gap: 10px;
+max-width: calc(100vw - 410px);
+}
+​.epoch-badge {
+display: flex;
+align-items: center;
+gap: 12px;
+padding: 10px 18px 10px 14px;
+background: var(--glass-bg);
+border: 1px solid var(--glass-border);
+border-radius: var(--radius-md);
+backdrop-filter: blur(18px);
+-webkit-backdrop-filter: blur(18px);
+box-shadow: var(--shadow-glass);
+}
+​.epoch-accent-dot {
+width: 10px;
+height: 10px;
+border-radius: 50%;
+flex-shrink: 0;
+background: var(--accent-orange);
+box-shadow: 0 0 12px var(--accent-orange-glow);
+}
+​.epoch-text {
+display: flex;
+flex-direction: column;
+gap: 2px;
+}
+​.epoch-title {
+font-size: 16px;
+font-weight: 700;
+letter-spacing: -0.015em;
+line-height: 1.15;
+color: var(--text-primary);
+}
+​.epoch-subtitle {
+font-size: 12px;
+font-weight: 500;
+color: var(--text-secondary);
+line-height: 1.2;
+}
+​.hud-controls {
+display: flex;
+align-items: center;
+gap: 8px;
+}
+​.hud-btn {
+display: inline-flex;
+align-items: center;
+justify-content: center;
+gap: 7px;
+min-height: 44px;
+padding: 0 14px;
+background: var(--glass-bg);
+border: 1px solid var(--glass-border);
+border-radius: var(--radius-md);
+backdrop-filter: blur(16px);
+-webkit-backdrop-filter: blur(16px);
+box-shadow: var(--shadow-btn);
+font-size: 13px;
+font-weight: 600;
+color: var(--text-primary);
+transition: background var(--transition-fast), border-color var(--transition-fast), transform var(--transition-fast);
+}
+​.hud-btn:hover {
+background: rgba(16, 34, 62, 0.85);
+border-color: var(--glass-border-hover);
+}
+​.hud-btn:active {
+transform: scale(0.97);
+}
+​.hud-btn-icon-only {
+width: 44px;
+padding: 0;
+}
+​.btn-icon {
+width: 18px;
+height: 18px;
+flex-shrink: 0;
+}
+​.btn-chevron {
+width: 15px;
+height: 15px;
+opacity: 0.78;
+transition: transform var(--transition-fast);
+}
+​#epoch-menu-btn[aria-expanded="true"] .btn-chevron {
+transform: rotate(180deg);
+}
+​/* Переключение иконок звука по aria-pressed */
+#sound-toggle-btn[aria-pressed="true"] .icon-sound-off {
+display: none;
+}
+​#sound-toggle-btn[aria-pressed="false"] .icon-sound-on {
+display: none;
+}
+​#sound-toggle-btn[aria-pressed="false"] {
+color: var(--text-muted);
+}
+​/* Выпадающее меню эпох */
+.dropdown-wrapper {
+position: relative;
+}
+​.epoch-dropdown {
+position: absolute;
+top: calc(100% + 8px);
+left: 0;
+min-width: 248px;
+padding: 8px;
+background: var(--glass-bg-strong);
+border: 1px solid var(--glass-border-hover);
+border-radius: var(--radius-md);
+backdrop-filter: blur(22px);
+-webkit-backdrop-filter: blur(22px);
+box-shadow: 0 22px 48px rgba(0, 0, 0, 0.58);
+z-index: 60;
+transform-origin: top left;
+animation: dropdownIn 180ms cubic-bezier(0.22, 1, 0.36, 1);
+}
+​.epoch-dropdown[hidden] {
+display: none;
+}
+​@keyframes dropdownIn {
+from {
+opacity: 0;
+transform: translateY(-6px) scale(0.97);
+}
+to {
+opacity: 1;
+transform: translateY(0) scale(1);
+}
+}
+​.dropdown-section-label {
+padding: 6px 10px 8px;
+font-size: 11px;
+font-weight: 600;
+letter-spacing: 0.08em;
+text-transform: uppercase;
+color: var(--text-muted);
+}
+​.dropdown-list {
+display: flex;
+flex-direction: column;
+gap: 4px;
+}
+​.dropdown-item {
+width: 100%;
+display: flex;
+align-items: center;
+justify-content: space-between;
+gap: 10px;
+padding: 10px 12px;
+border-radius: var(--radius-sm);
+text-align: left;
+transition: background var(--transition-fast);
+}
+​.dropdown-item:hover {
+background: rgba(148, 197, 255, 0.1);
+}
+​.dropdown-item.is-active {
+background: rgba(255, 138, 43, 0.14);
+border: 1px solid rgba(255, 138, 43, 0.32);
+}
+​.dropdown-item-info {
+display: flex;
+flex-direction: column;
+gap: 2px;
+}
+​.dropdown-item-title {
+font-size: 13px;
+font-weight: 600;
+color: var(--text-primary);
+}
+​.dropdown-item-sub {
+font-size: 11px;
+color: var(--text-muted);
+}
+​.dropdown-tag {
+font-size: 10px;
+font-weight: 700;
+letter-spacing: 0.04em;
+text-transform: uppercase;
+padding: 3px 7px;
+border-radius: 999px;
+background: rgba(148, 197, 255, 0.12);
+color: var(--text-secondary);
+flex-shrink: 0;
+}
+​.dropdown-item.is-active .dropdown-tag {
+background: rgba(255, 138, 43, 0.24);
+color: var(--accent-orange-bright);
+}
+​/* ==========================================================================
+3. ПРАВАЯ ПЛАВАЮЩАЯ КАРТОЧКА (ДЕСКТОП — СТЕКЛЯННАЯ ПАНЕЛЬ СПРАВА)
+========================================================================== */
+.info-card {
+position: fixed;
+top: max(18px, env(safe-area-inset-top));
+right: max(18px, env(safe-area-inset-right));
+z-index: 25;
+width: min(360px, 34vw);
+max-height: calc(100dvh - var(--timeline-h-desktop) - 36px);
+display: flex;
+flex-direction: column;
+background: var(--glass-bg);
+border: 1px solid var(--glass-border);
+border-radius: var(--radius-lg);
+backdrop-filter: blur(20px);
+-webkit-backdrop-filter: blur(20px);
+box-shadow: var(--shadow-glass);
+overflow: hidden;
+transition: transform var(--transition-smooth), max-height var(--transition-smooth), border-color var(--transition-fast);
+}
+​.info-card:hover {
+border-color: var(--glass-border-hover);
+}
+​/* Ручка и стрелка раскрытия скрыты на десктопе */
+.sheet-handle-bar,
+.sheet-chevron-btn {
+display: none;
+}
+​.info-card-header {
+padding: 20px 22px 12px;
+flex-shrink: 0;
+}
+​.info-card-header-top {
+display: flex;
+align-items: center;
+justify-content: space-between;
+gap: 10px;
+margin-bottom: 10px;
+}
+​.stage-badge {
+display: inline-flex;
+align-items: center;
+padding: 4px 11px;
+border-radius: 999px;
+background: rgba(255, 138, 43, 0.16);
+border: 1px solid rgba(255, 138, 43, 0.35);
+color: var(--accent-orange-bright);
+font-size: 11px;
+font-weight: 700;
+letter-spacing: 0.04em;
+text-transform: uppercase;
+}
+​.card-title {
+font-size: 20px;
+font-weight: 700;
+line-height: 1.26;
+letter-spacing: -0.02em;
+color: var(--text-primary);
+}
+​.info-card-body {
+padding: 0 22px 22px;
+overflow-y: auto;
+scrollbar-width: thin;
+scrollbar-color: rgba(148, 197, 255, 0.25) transparent;
+}
+​.info-card-body::-webkit-scrollbar {
+width: 5px;
+}
+​.info-card-body::-webkit-scrollbar-thumb {
+background: rgba(148, 197, 255, 0.25);
+border-radius: 999px;
+}
+​/* Анимация плавного обновления текста при смене года */
+.info-card.is-updating .info-card-header,
+.info-card.is-updating .info-card-body {
+opacity: 0.35;
+transform: translateY(4px);
+}
+​.info-card-header,
+.info-card-body {
+transition: opacity 200ms ease, transform 220ms ease;
+}
+​.card-text {
+font-size: 14px;
+line-height: 1.62;
+color: var(--text-secondary);
+}
+​.card-divider {
+height: 1px;
+margin: 18px 0 16px;
+background: linear-gradient(90deg, rgba(148, 197, 255, 0.22), rgba(148, 197, 255, 0.04));
+}
+​/* Пустой контейнер под блок мини-теста (готовый слот под шаг 5) */
+.quiz-container {
+display: flex;
+flex-direction: column;
+gap: 10px;
+}
+​.quiz-header {
+display: flex;
+align-items: center;
+justify-content: space-between;
+gap: 8px;
+}
+​.quiz-label {
+font-size: 12px;
+font-weight: 700;
+letter-spacing: 0.05em;
+text-transform: uppercase;
+color: var(--text-primary);
+}
+​.quiz-status-pill {
+font-size: 10px;
+font-weight: 600;
+color: var(--accent-cyan);
+background: var(--accent-cyan-soft);
+border: 1px solid rgba(56, 189, 248, 0.28);
+padding: 2px 8px;
+border-radius: 999px;
+}
+​.quiz-slot {
+min-height: 104px;
+padding: 16px;
+border-radius: var(--radius-md);
+border: 1px dashed rgba(148, 197, 255, 0.26);
+background: rgba(5, 13, 27, 0.42);
+display: flex;
+align-items: center;
+justify-content: center;
+text-align: center;
+}
+​.quiz-placeholder-text {
+font-size: 12.5px;
+line-height: 1.5;
+color: var(--text-muted);
+}
+​/* ==========================================================================
+4. НИЖНЯЯ ПАНЕЛЬ ТАЙМЛАЙНА
+========================================================================== */
+.timeline-panel {
+position: fixed;
+left: 0;
+right: 0;
+bottom: 0;
+z-index: 30;
+height: calc(var(--timeline-h-desktop) + env(safe-area-inset-bottom));
+padding: 14px clamp(16px, 4vw, 48px) calc(16px + env(safe-area-inset-bottom));
+display: flex;
+flex-direction: column;
+justify-content: flex-end;
+gap: 10px;
+background: linear-gradient(
+to top,
+rgba(4, 10, 22, 0.94) 0%,
+rgba(5, 14, 29, 0.78) 62%,
+rgba(5, 14, 29, 0) 100%
+);
+pointer-events: none;
+}
+​.timeline-year-row,
+.timeline-track-area {
+pointer-events: auto;
+}
+​/* Крупная цифра текущего года по центру + кнопки переключения */
+.timeline-year-row {
+display: flex;
+align-items: center;
+justify-content: center;
+gap: 18px;
+}
+​.current-year-display {
+min-width: 112px;
+text-align: center;
+font-size: clamp(32px, 4vw, 46px);
+font-weight: 800;
+line-height: 1;
+letter-spacing: -0.03em;
+font-variant-numeric: tabular-nums;
+color: var(--text-primary);
+text-shadow: 0 4px 26px rgba(255, 138, 43, 0.28);
+}
+​.year-nav-btn {
+width: 36px;
+height: 36px;
+border-radius: 50%;
+display: inline-flex;
+align-items: center;
+justify-content: center;
+background: rgba(12, 26, 48, 0.7);
+border: 1px solid var(--glass-border);
+color: var(--text-secondary);
+transition: background var(--transition-fast), border-color var(--transition-fast), color var(--transition-fast), transform var(--transition-fast);
+}
+​.year-nav-btn svg {
+width: 18px;
+height: 18px;
+}
+​.year-nav-btn:hover:not(:disabled) {
+background: rgba(255, 138, 43, 0.16);
+border-color: rgba(255, 138, 43, 0.45);
+color: var(--text-primary);
+}
+​.year-nav-btn:active:not(:disabled) {
+transform: scale(0.92);
+}
+​.year-nav-btn:disabled {
+opacity: 0.3;
+cursor: not-allowed;
+}
+​/* Область горизонтальной линии и точек */
+.timeline-track-area {
+width: 100%;
+max-width: 980px;
+margin: 0 auto;
+padding: 0 clamp(38px, 6vw, 76px);
+}
+​.timeline-track-inner {
+position: relative;
+height: 62px;
+width: 100%;
+}
+​/* Базовая линия шкалы */
+.timeline-track-line {
+position: absolute;
+top: 14px;
+left: 0;
+right: 0;
+height: 3px;
+border-radius: 999px;
+background: rgba(148, 197, 255, 0.24);
+}
+​/* Активная оранжевая часть линии слева до выбранной точки */
+.timeline-track-progress {
+position: absolute;
+top: 14px;
+left: 0;
+height: 3px;
+width: 50%;
+border-radius: 999px;
+background: linear-gradient(90deg, rgba(255, 138, 43, 0.45) 0%, var(--accent-orange) 100%);
+box-shadow: 0 0 12px var(--accent-orange-glow);
+transition: width 360ms cubic-bezier(0.22, 1, 0.36, 1);
+}
+​.timeline-dots {
+position: relative;
+width: 100%;
+height: 100%;
+}
+​/* Кнопка-точка конкретного года */
+.timeline-dot-btn {
+position: absolute;
+top: 0;
+transform: translateX(-50%);
+display: flex;
+flex-direction: column;
+align-items: center;
+min-width: 96px;
+padding-top: 2px;
+touch-action: manipulation;
+}
+​.dot-marker {
+position: relative;
+width: 14px;
+height: 14px;
+margin-top: 8.5px;
+border-radius: 50%;
+background: #172f52;
+border: 2.5px solid rgba(186, 214, 255, 0.65);
+transition: transform 240ms cubic-bezier(0.22, 1, 0.36, 1), background 240ms ease, border-color 240ms ease, box-shadow 240ms ease;
+}
+​.timeline-dot-btn:hover .dot-marker {
+transform: scale(1.2);
+border-color: var(--accent-orange-bright);
+}
+​/* Активная светящаяся оранжевая точка */
+.timeline-dot-btn.is-active .dot-marker {
+width: 16px;
+height: 16px;
+margin-top: 7.5px;
+background: var(--accent-orange);
+border-color: #fff7ed;
+box-shadow:
+0 0 0 5px rgba(255, 138, 43, 0.24),
+0 0 22px 4px var(--accent-orange-glow);
+}
+​.timeline-dot-btn.is-active .dot-marker::after {
+content: "";
+position: absolute;
+inset: -7px;
+border-radius: 50%;
+border: 1.5px solid rgba(255, 179, 92, 0.65);
+animation: activePulse 2.2s ease-out infinite;
+}
+​@keyframes activePulse {
+0% {
+transform: scale(0.75);
+opacity: 0.9;
+}
+100% {
+transform: scale(1.65);
+opacity: 0;
+}
+}
+​/* Пройденные (левее активной) точки слегка подсвечены */
+.timeline-dot-btn.is-passed .dot-marker {
+background: rgba(255, 138, 43, 0.62);
+border-color: var(--accent-orange-bright);
+}
+​.dot-year-label {
+margin-top: 8px;
+font-size: 13px;
+font-weight: 700;
+font-variant-numeric: tabular-nums;
+color: var(--text-secondary);
+transition: color var(--transition-fast);
+}
+​.timeline-dot-btn.is-active .dot-year-label {
+color: var(--accent-orange-bright);
+}
+​.dot-span-label {
+margin-top: 2px;
+max-width: 150px;
+font-size: 10.5px;
+font-weight: 500;
+line-height: 1.25;
+text-align: center;
+color: var(--text-muted);
+white-space: nowrap;
+overflow: hidden;
+text-overflow: ellipsis;
+transition: color var(--transition-fast);
+}
+​.timeline-dot-btn.is-active .dot-span-label {
+color: var(--text-secondary);
+}
+​/* ==========================================================================
+ВСПЛЫВАЮЩЕЕ УВЕДОМЛЕНИЕ (ЗАМЕНА alert)
+========================================================================== */
+.app-toast {
+position: fixed;
+top: max(76px, calc(env(safe-area-inset-top) + 60px));
+left: 50%;
+transform: translateX(-50%);
+z-index: 80;
+padding: 10px 18px;
+border-radius: 999px;
+background: rgba(10, 22, 42, 0.92);
+border: 1px solid rgba(148, 197, 255, 0.28);
+backdrop-filter: blur(16px);
+-webkit-backdrop-filter: blur(16px);
+box-shadow: 0 12px 32px rgba(0, 0, 0, 0.45);
+font-size: 13px;
+font-weight: 500;
+color: var(--text-primary);
+white-space: nowrap;
+max-width: calc(100vw - 32px);
+overflow: hidden;
+text-overflow: ellipsis;
+animation: toastIn 200ms ease;
+}
+​.app-toast[hidden] {
+display: none;
+}
+​@keyframes toastIn {
+from {
+opacity: 0;
+transform: translate(-50%, -8px);
+}
+to {
+opacity: 1;
+transform: translate(-50%, 0);
+}
+}
+​/* ==========================================================================
+5. АДАПТИВ ПОД ТЕЛЕФОН (< 768px): ПРАВАЯ КАРТОЧКА -> BOTTOM SHEET
+========================================================================== */
+@media (max-width: 767px) {
+.hud-top-left {
+top: max(12px, env(safe-area-inset-top));
+left: max(12px, env(safe-area-inset-left));
+right: max(12px, env(safe-area-inset-right));
+max-width: none;
+justify-content: space-between;
+flex-wrap: nowrap;
+gap: 8px;
+}
+​.epoch-badge {
+min-width: 0;
+flex: 1 1 auto;
+padding: 8px 12px;
+gap: 9px;
+border-radius: 14px;
+}
+​.epoch-title {
+font-size: 14px;
+white-space: nowrap;
+overflow: hidden;
+text-overflow: ellipsis;
+}
+​.epoch-subtitle {
+font-size: 11px;
+white-space: nowrap;
+overflow: hidden;
+text-overflow: ellipsis;
+}
+​.hud-controls {
+flex-shrink: 0;
+gap: 6px;
+}
+​.hud-btn {
+min-height: 40px;
+padding: 0 11px;
+border-radius: 13px;
+}
+​.hud-btn-icon-only {
+width: 40px;
+padding: 0;
+}
+​.hud-btn-label {
+display: none;
+}
+​/* Выпадающее меню раскрывается от правого края, не уходя за экран */
+.epoch-dropdown {
+left: auto;
+right: -46px;
+min-width: min(260px, calc(100vw - 24px));
+transform-origin: top right;
+}
+​/* Центрируем временную розу ветров в открытой верхней зоне над bottom sheet */
+.map-placeholder {
+top: 34%;
+left: 50%;
+}
+​.compass-rose {
+width: 132px;
+height: 132px;
+}
+​/* Выдвижная нижняя карточка (bottom sheet) прямо над панелью таймлайна */
+.info-card {
+top: auto;
+right: 0;
+left: 0;
+bottom: calc(var(--timeline-h-mobile) + env(safe-area-inset-bottom));
+width: 100%;
+max-height: 92px;
+border-radius: 20px 20px 0 0;
+border-left: none;
+border-right: none;
+border-bottom: 1px solid rgba(148, 197, 255, 0.12);
+background: rgba(8, 19, 36, 0.88);
+box-shadow: 0 -14px 40px rgba(2, 7, 18, 0.56);
+touch-action: pan-y;
+}
+​/* Раскрытое состояние карточки на телефоне */
+.info-card[data-expanded="true"] {
+max-height: min(54dvh, calc(100dvh - var(--timeline-h-mobile) - env(safe-area-inset-top) - 76px));
+}
+​.sheet-handle-bar {
+display: flex;
+align-items: center;
+justify-content: center;
+width: 100%;
+height: 22px;
+flex-shrink: 0;
+touch-action: none;
+}
+​.sheet-grip {
+width: 40px;
+height: 4px;
+border-radius: 999px;
+background: rgba(186, 214, 255, 0.36);
+}
+​.sheet-chevron-btn {
+display: inline-flex;
+align-items: center;
+justify-content: center;
+width: 30px;
+height: 30px;
+border-radius: 50%;
+background: rgba(148, 197, 255, 0.1);
+color: var(--text-secondary);
+transition: transform var(--transition-smooth), background var(--transition-fast);
+}
+​.sheet-chevron-btn svg {
+width: 16px;
+height: 16px;
+}
+​.info-card[data-expanded="true"] .sheet-chevron-btn {
+transform: rotate(180deg);
+}
+​.info-card-header {
+padding: 0 16px 12px;
+cursor: pointer;
+}
+​.info-card-header-top {
+margin-bottom: 4px;
+}
+​.card-title {
+font-size: 16.5px;
+white-space: nowrap;
+overflow: hidden;
+text-overflow: ellipsis;
+}
+​.info-card[data-expanded="true"] .card-title {
+white-space: normal;
+}
+​.info-card-body {
+padding: 4px 16px 18px;
+opacity: 0;
+pointer-events: none;
+}
+​.info-card[data-expanded="true"] .info-card-body {
+opacity: 1;
+pointer-events: auto;
+}
+​.card-text {
+font-size: 13.5px;
+}
+​/* Компактная нижняя шкала таймлайна на телефоне */
+.timeline-panel {
+height: calc(var(--timeline-h-mobile) + env(safe-area-inset-bottom));
+padding: 10px 14px calc(12px + env(safe-area-inset-bottom));
+gap: 8px;
+background: rgba(4, 10, 22, 0.96);
+border-top: 1px solid rgba(148, 197, 255, 0.1);
+}
+​.current-year-display {
+min-width: 88px;
+font-size: 28px;
+}
+​.year-nav-btn {
+width: 34px;
+height: 34px;
+}
+​.timeline-track-area {
+padding: 0 38px;
+}
+​.timeline-track-inner {
+height: 54px;
+}
+​.timeline-dot-btn {
+min-width: 72px;
+}
+​.dot-year-label {
+font-size: 12px;
+margin-top: 7px;
+}
+​.dot-span-label {
+max-width: 96px;
+font-size: 9.5px;
+}
+}
+​/* Уважение системной настройки снижения анимаций */
+@media (prefers-reduced-motion: reduce) {
+.map-grid-bg,
+.compass-rose,
+.timeline-dot-btn.is-active .dot-marker::after {
+animation: none;
+}
+​{
+transition-duration: 0.01ms !important;
+}
+}
