@@ -4,51 +4,164 @@
   <meta charset="UTF-8" />
   <meta name="viewport" content="width=device-width, initial-scale=1.0, viewport-fit=cover" />
   <title>История Казахстана · Интерактивный атлас ЕНТ</title>
-  <!-- Подключение современного шрифта Inter для интерфейса и табличных цифр -->
   <link rel="preconnect" href="https://fonts.googleapis.com" />
   <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin />
-  <link
-    href="https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600;700;800&display=swap"
-    rel="stylesheet"
-  />
-  <!-- Основные стили приложения -->
-  <link rel="stylesheet" href="style.css" />
+  <link href="https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600;700;800&display=swap" rel="stylesheet" />
+  <link rel="stylesheet" href="style.css?v=2" />
 </head>
 <body>
-  <!-- Главная оболочка на весь экран (100vw x 100vh / 100dvh) -->
   <div class="app-shell" id="app-shell">
-
-    <!-- 1. Полноэкранная область карты (фон, сетка и будущий слой SVG-карты) -->
     <main class="map-stage" id="map-stage" aria-label="Интерактивная историческая карта">
-      <!-- Декоративная картографическая сетка и лёгкая виньетка -->
       <div class="map-grid-bg" aria-hidden="true"></div>
       <div class="map-grid-major" aria-hidden="true"></div>
       <div class="map-glow" aria-hidden="true"></div>
-      <div class="map-vignette" aria-hidden="true"></div>
-
-      <!-- Декоративная роза ветров в центре, пока не добавлена векторная карта на шаге 2 -->
-      <div class="map-placeholder" aria-hidden="true">
-        <svg class="compass-rose" viewBox="0 0 200 200" fill="none" xmlns="http://www.w3.org/2000/svg">
-          <circle cx="100" cy="100" r="88" stroke="currentColor" stroke-width="0.7" stroke-dasharray="4 6" opacity="0.45" />
-          <circle cx="100" cy="100" r="64" stroke="currentColor" stroke-width="0.8" opacity="0.3" />
-          <path d="M100 10 L108 92 L100 100 L92 92 Z" fill="currentColor" opacity="0.42" />
-          <path d="M100 190 L108 108 L100 100 L92 108 Z" fill="currentColor" opacity="0.22" />
-          <path d="M190 100 L108 108 L100 100 L108 92 Z" fill="currentColor" opacity="0.22" />
-          <path d="M10 100 L92 108 L100 100 L92 92 Z" fill="currentColor" opacity="0.22" />
-          <line x1="100" y1="0" x2="100" y2="200" stroke="currentColor" stroke-width="0.5" opacity="0.2" />
-          <line x1="0" y1="100" x2="200" y2="100" stroke="currentColor" stroke-width="0.5" opacity="0.2" />
-          <circle cx="100" cy="100" r="3.5" fill="currentColor" opacity="0.7" />
+      <div class="map-layer" id="map-layer">
+        <svg id="history-map" class="history-map" viewBox="0 0 1200 700" preserveAspectRatio="xMidYMid meet" role="img" aria-label="Историческая карта Казахского ханства и Центральной Азии">
+          <defs>
+            <linearGradient id="ocean-base-grad" x1="0" y1="0" x2="1" y2="1">
+              <stop offset="0%" stop-color="#0b1f38" />
+              <stop offset="50%" stop-color="#102b4a" />
+              <stop offset="100%" stop-color="#08172b" />
+            </linearGradient>
+            <linearGradient id="land-base-grad" x1="0" y1="0" x2="1" y2="0.85">
+              <stop offset="0%" stop-color="#2c3e45" />
+              <stop offset="28%" stop-color="#4e4b3c" />
+              <stop offset="55%" stop-color="#695a40" />
+              <stop offset="80%" stop-color="#5d4833" />
+              <stop offset="100%" stop-color="#46372b" />
+            </linearGradient>
+            <radialGradient id="desert-glow-west" cx="35%" cy="62%" r="36%">
+              <stop offset="0%" stop-color="#9e7f4e" stop-opacity="0.45" />
+              <stop offset="100%" stop-color="#9e7f4e" stop-opacity="0" />
+            </radialGradient>
+            <radialGradient id="steppe-glow-north" cx="56%" cy="32%" r="38%">
+              <stop offset="0%" stop-color="#5d6b47" stop-opacity="0.42" />
+              <stop offset="100%" stop-color="#5d6b47" stop-opacity="0" />
+            </radialGradient>
+            <radialGradient id="mountain-ridge-grad" cx="50%" cy="50%" r="50%">
+              <stop offset="0%" stop-color="#cab693" stop-opacity="0.5" />
+              <stop offset="55%" stop-color="#8b7352" stop-opacity="0.25" />
+              <stop offset="100%" stop-color="#3c2f22" stop-opacity="0" />
+            </radialGradient>
+            <linearGradient id="water-grad" x1="0" y1="0" x2="0.8" y2="1">
+              <stop offset="0%" stop-color="#19648a" />
+              <stop offset="55%" stop-color="#0f4c73" />
+              <stop offset="100%" stop-color="#0a3352" />
+            </linearGradient>
+            <filter id="terrain-relief" x="0" y="0" width="1200" height="700" filterUnits="userSpaceOnUse" color-interpolation-filters="sRGB">
+              <feTurbulence type="fractalNoise" baseFrequency="0.015 0.022" numOctaves="4" seed="11" result="noise" />
+              <feDiffuseLighting in="noise" lighting-color="#f2dfb8" surfaceScale="3.4" diffuseConstant="1.05" result="lit">
+                <feDistantLight azimuth="315" elevation="42" />
+              </feDiffuseLighting>
+              <feColorMatrix in="lit" type="saturate" values="0.35" result="mutedLit" />
+              <feComponentTransfer in="mutedLit" result="softLit">
+                <feFuncR type="linear" slope="0.85" intercept="0.08" />
+                <feFuncG type="linear" slope="0.82" intercept="0.06" />
+                <feFuncB type="linear" slope="0.78" intercept="0.05" />
+              </feComponentTransfer>
+              <feBlend in="SourceGraphic" in2="softLit" mode="multiply" />
+            </filter>
+            <filter id="mountain-blur" x="-20%" y="-20%" width="140%" height="140%">
+              <feGaussianBlur stdDeviation="12" />
+            </filter>
+            <filter id="territory-glow" x="-10%" y="-10%" width="120%" height="120%">
+              <feDropShadow dx="0" dy="2" stdDeviation="3" flood-color="#020814" flood-opacity="0.45" />
+            </filter>
+            <filter id="label-shadow" x="-20%" y="-20%" width="140%" height="140%">
+              <feDropShadow dx="0" dy="1.5" stdDeviation="2.5" flood-color="#030914" flood-opacity="0.92" />
+            </filter>
+            <filter id="marker-glow" x="-60%" y="-60%" width="220%" height="220%">
+              <feDropShadow dx="0" dy="2" stdDeviation="3.5" flood-color="#000000" flood-opacity="0.65" />
+            </filter>
+            <symbol id="icon-swords" viewBox="0 0 32 32">
+              <circle cx="16" cy="16" r="14" fill="#1b140d" fill-opacity="0.88" stroke="#ffb35c" stroke-width="2" />
+              <path d="M9.5 22.5 L21.5 10.5 M18.5 9.5 L22.5 9.5 L22.5 13.5" fill="none" stroke="#fff7ed" stroke-width="2.1" stroke-linecap="round" stroke-linejoin="round" />
+              <path d="M22.5 22.5 L10.5 10.5 M13.5 9.5 L9.5 9.5 L9.5 13.5" fill="none" stroke="#fff7ed" stroke-width="2.1" stroke-linecap="round" stroke-linejoin="round" />
+              <path d="M8.5 18.5 L13.5 23.5 M23.5 18.5 L18.5 23.5" fill="none" stroke="#ff9a3c" stroke-width="2" stroke-linecap="round" />
+            </symbol>
+            <symbol id="icon-city" viewBox="0 0 24 24">
+              <circle cx="12" cy="12" r="7.5" fill="#091526" fill-opacity="0.9" stroke="#f8fafc" stroke-width="2" />
+              <circle cx="12" cy="12" r="3" fill="#ffb35c" />
+            </symbol>
+          </defs>
+          <g id="layer-backdrop">
+            <rect x="-1200" y="-900" width="3600" height="2500" fill="url(#ocean-base-grad)" />
+          </g>
+          <g id="layer-relief">
+            <g id="procedural-relief">
+              <rect x="0" y="0" width="1200" height="700" fill="url(#land-base-grad)" filter="url(#terrain-relief)" />
+              <rect x="0" y="0" width="1200" height="700" fill="url(#desert-glow-west)" />
+              <rect x="0" y="0" width="1200" height="700" fill="url(#steppe-glow-north)" />
+              <g filter="url(#mountain-blur)" opacity="0.65">
+                <ellipse cx="905" cy="495" rx="185" ry="42" transform="rotate(-10 905 495)" fill="url(#mountain-ridge-grad)" />
+                <ellipse cx="1010" cy="215" rx="145" ry="48" transform="rotate(18 1010 215)" fill="url(#mountain-ridge-grad)" />
+                <ellipse cx="705" cy="610" rx="150" ry="52" transform="rotate(-6 705 610)" fill="url(#mountain-ridge-grad)" />
+                <ellipse cx="620" cy="260" rx="140" ry="38" fill="url(#mountain-ridge-grad)" />
+                <ellipse cx="322" cy="95" rx="36" ry="96" transform="rotate(8 322 95)" fill="url(#mountain-ridge-grad)" />
+                <ellipse cx="55" cy="495" rx="85" ry="30" transform="rotate(24 55 495)" fill="url(#mountain-ridge-grad)" />
+              </g>
+              <g stroke="#d4c09a" stroke-opacity="0.14" stroke-width="1" fill="none">
+                <line x1="0" y1="140" x2="1200" y2="140" stroke-dasharray="6 10" />
+                <line x1="0" y1="350" x2="1200" y2="350" stroke-dasharray="6 10" />
+                <line x1="0" y1="560" x2="1200" y2="560" stroke-dasharray="6 10" />
+                <line x1="240" y1="0" x2="240" y2="700" stroke-dasharray="6 10" />
+                <line x1="600" y1="0" x2="600" y2="700" stroke-dasharray="6 10" />
+                <line x1="960" y1="0" x2="960" y2="700" stroke-dasharray="6 10" />
+              </g>
+              <rect x="0" y="0" width="1200" height="700" fill="none" stroke="rgba(186,214,255,0.16)" stroke-width="1.5" />
+            </g>
+            <image id="custom-bg-image" href="" x="0" y="0" width="1200" height="700" preserveAspectRatio="xMidYMid slice" hidden="hidden" />
+          </g>
+          <g id="layer-territories" filter="url(#territory-glow)"></g>
+          <g id="layer-water">
+            <g fill="none" stroke="#38bdf8" stroke-opacity="0.38" stroke-linecap="round" stroke-linejoin="round">
+              <path d="M326 150 C288 164 252 174 205 178 C178 180 166 205 170 242 C174 275 180 296 183 318" stroke-width="2" />
+              <path d="M626 520 C596 492 572 464 554 434 C534 405 510 392 478 380 C445 368 424 362 404 356" stroke-width="2.2" />
+              <path d="M518 606 C474 585 426 550 388 510 C372 486 368 456 368 428" stroke-width="2" />
+              <path d="M916 286 C890 264 862 238 835 210 C802 182 778 164 756 146 C726 120 704 94 676 62" stroke-width="2.1" />
+              <path d="M886 418 C836 412 794 404 756 392 C734 382 722 370 714 358" stroke-width="1.8" />
+            </g>
+            <g fill="url(#water-grad)" stroke="#bae6fd" stroke-opacity="0.58" stroke-width="1.4" stroke-linejoin="round">
+              <path d="M74 328 C98 308 142 308 178 318 C206 326 218 350 206 376 C194 398 166 408 164 430 C162 452 204 468 228 486 C236 494 226 516 214 522 C200 530 218 564 224 596 C230 622 212 646 184 646 C152 646 124 636 112 612 C102 590 120 562 128 532 C134 504 112 482 100 452 C88 424 68 398 62 368 C58 348 64 336 74 328 Z" />
+              <path d="M342 330 C362 318 392 324 402 344 C410 360 408 386 400 406 C392 426 372 436 350 432 C332 428 326 404 328 378 C330 356 330 338 342 330 Z" />
+              <path d="M680 374 C696 362 718 348 746 338 C772 328 796 322 812 328 C818 331 814 342 802 348 C786 356 762 358 738 368 C714 378 692 390 678 386 C672 384 674 378 680 374 Z" />
+              <ellipse cx="918" cy="286" rx="14" ry="7" transform="rotate(-12 918 286)" />
+              <ellipse cx="768" cy="466" rx="15" ry="6" transform="rotate(-8 768 466)" />
+            </g>
+            <g class="water-labels" filter="url(#label-shadow)">
+              <text x="150" y="486" text-anchor="middle" class="map-water-label">Каспийское</text>
+              <text x="150" y="502" text-anchor="middle" class="map-water-label">море</text>
+              <text x="366" y="380" text-anchor="middle" class="map-water-label map-water-label-sm">Арал</text>
+              <text x="748" y="324" text-anchor="middle" class="map-water-label map-water-label-sm">Балхаш</text>
+            </g>
+          </g>
+          <g id="layer-territory-labels" filter="url(#label-shadow)"></g>
+          <g id="layer-markers"></g>
         </svg>
-        <span class="map-placeholder-label">Слой интерактивной карты · Шаг 2</span>
       </div>
-
-      <!-- Контейнер под будущую SVG-карту (подключится на шаге 2) -->
-      <div class="map-layer" id="map-layer"></div>
+      <div class="map-vignette" aria-hidden="true"></div>
+      <div class="map-zoom-controls" id="map-zoom-controls" aria-label="Управление масштабом карты">
+        <button type="button" class="map-ctrl-btn" id="zoom-in-btn" aria-label="Приблизить карту" title="Приблизить (+)">
+          <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" aria-hidden="true">
+            <line x1="12" y1="5" x2="12" y2="19" />
+            <line x1="5" y1="12" x2="19" y2="12" />
+          </svg>
+        </button>
+        <button type="button" class="map-ctrl-btn" id="zoom-out-btn" aria-label="Отдалить карту" title="Отдалить (−)">
+          <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" aria-hidden="true">
+            <line x1="5" y1="12" x2="19" y2="12" />
+          </svg>
+        </button>
+        <button type="button" class="map-ctrl-btn map-ctrl-reset" id="reset-view-btn" aria-label="Сбросить вид карты" title="Сбросить вид">
+          <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+            <path d="M3 12a9 9 0 1 0 3-6.7L3 8" />
+            <polyline points="3 3 3 8 8 8" />
+          </svg>
+          <span class="map-ctrl-label">Сбросить вид</span>
+        </button>
+      </div>
     </main>
-
-    <!-- 2. Верхний левый блок: название эпохи + выбор режима/эпохи + звук -->
     <header class="hud-top-left" aria-label="Заголовок эпохи и управление">
-      <!-- Бейдж текущей эпохи -->
       <div class="epoch-badge" id="epoch-badge">
         <span class="epoch-accent-dot" aria-hidden="true"></span>
         <div class="epoch-text">
@@ -56,19 +169,9 @@
           <p class="epoch-subtitle" id="epoch-subtitle">XVIII век, 1723–1781</p>
         </div>
       </div>
-
-      <!-- Кнопки рядом с бейджем -->
       <div class="hud-controls">
-        <!-- Выпадающее меню выбора эпохи / режима -->
         <div class="dropdown-wrapper">
-          <button
-            type="button"
-            class="hud-btn"
-            id="epoch-menu-btn"
-            aria-haspopup="true"
-            aria-expanded="false"
-            aria-controls="epoch-dropdown"
-          >
+          <button type="button" class="hud-btn" id="epoch-menu-btn" aria-haspopup="true" aria-expanded="false" aria-controls="epoch-dropdown">
             <svg class="btn-icon" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
               <path d="M12 2L2 7l10 5 10-5-10-5z" />
               <path d="M2 17l10 5 10-5" />
@@ -79,32 +182,17 @@
               <polyline points="6 9 12 15 18 9" />
             </svg>
           </button>
-
-          <!-- Выпадающий список эпох и режимов -->
           <div class="epoch-dropdown" id="epoch-dropdown" role="menu" hidden>
             <div class="dropdown-section-label">Эпохи и режимы</div>
-            <div class="dropdown-list" id="epoch-dropdown-list">
-              <!-- Заполняется динамически из data.js -->
-            </div>
+            <div class="dropdown-list" id="epoch-dropdown-list"></div>
           </div>
         </div>
-
-        <!-- Кнопка включения / выключения звука -->
-        <button
-          type="button"
-          class="hud-btn hud-btn-icon-only"
-          id="sound-toggle-btn"
-          aria-pressed="true"
-          aria-label="Выключить звук"
-          title="Звуковые эффекты"
-        >
-          <!-- Иконка включённого звука -->
+        <button type="button" class="hud-btn hud-btn-icon-only" id="sound-toggle-btn" aria-pressed="true" aria-label="Выключить звук" title="Звуковые эффекты">
           <svg class="btn-icon icon-sound-on" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
             <polygon points="11 5 6 9 2 9 2 15 6 15 11 19 11 5" />
             <path d="M15.54 8.46a5 5 0 0 1 0 7.07" />
             <path d="M19.07 4.93a10 10 0 0 1 0 14.14" />
           </svg>
-          <!-- Иконка выключенного звука -->
           <svg class="btn-icon icon-sound-off" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
             <polygon points="11 5 6 9 2 9 2 15 6 15 11 19 11 5" />
             <line x1="23" y1="9" x2="17" y2="15" />
@@ -113,31 +201,14 @@
         </button>
       </div>
     </header>
-
-    <!-- 3. Правая плавающая карточка (на телефоне < 768px — выдвижная панель bottom sheet) -->
     <aside class="info-card" id="info-card" aria-label="Справка по выбранному году" data-expanded="false">
-      <!-- Ручка перетаскивания и кнопка раскрытия для мобильного bottom sheet -->
-      <button
-        type="button"
-        class="sheet-handle-bar"
-        id="sheet-toggle-btn"
-        aria-expanded="false"
-        aria-controls="info-card-body"
-        aria-label="Развернуть или свернуть карточку события"
-      >
+      <button type="button" class="sheet-handle-bar" id="sheet-toggle-btn" aria-expanded="false" aria-controls="info-card-body" aria-label="Развернуть или свернуть карточку события">
         <span class="sheet-grip" aria-hidden="true"></span>
       </button>
-
-      <!-- Шапка карточки (всегда видна даже в свёрнутом состоянии на телефоне) -->
       <div class="info-card-header" id="info-card-header">
         <div class="info-card-header-top">
           <span class="stage-badge" id="card-badge">Этап</span>
-          <button
-            type="button"
-            class="sheet-chevron-btn"
-            id="sheet-chevron-btn"
-            aria-label="Переключить высоту панели"
-          >
+          <button type="button" class="sheet-chevron-btn" id="sheet-chevron-btn" aria-label="Переключить высоту панели">
             <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
               <polyline points="18 15 12 9 6 15" />
             </svg>
@@ -145,77 +216,45 @@
         </div>
         <h2 class="card-title" id="card-title">Загрузка события...</h2>
       </div>
-
-      <!-- Прокручиваемое содержимое карточки -->
       <div class="info-card-body" id="info-card-body">
         <p class="card-text" id="card-text"></p>
-
         <div class="card-divider" aria-hidden="true"></div>
-
-        <!-- Пустой контейнер под будущий блок мини-теста (шаг 5) -->
         <section class="quiz-container" id="quiz-container" aria-label="Блок мини-теста">
           <div class="quiz-header">
             <span class="quiz-label">Проверь себя</span>
             <span class="quiz-status-pill">Скоро</span>
           </div>
           <div class="quiz-slot" id="quiz-slot">
-            <p class="quiz-placeholder-text">
-              Здесь появится мини-тест ЕНТ по выбранному году (подключится на шаге 5).
-            </p>
+            <p class="quiz-placeholder-text">Здесь появится мини-тест ЕНТ по выбранному году (подключится на шаге 5).</p>
           </div>
         </section>
       </div>
     </aside>
-
-    <!-- 4. Нижняя панель таймлайна -->
     <footer class="timeline-panel" id="timeline-panel" aria-label="Хронологическая шкала событий">
-      <!-- Центральный блок с крупным годом и кнопками назад/вперёд -->
       <div class="timeline-year-row">
-        <button
-          type="button"
-          class="year-nav-btn"
-          id="prev-year-btn"
-          aria-label="Предыдущий год"
-          title="Предыдущий год (←)"
-        >
+        <button type="button" class="year-nav-btn" id="prev-year-btn" aria-label="Предыдущий год" title="Предыдущий год">
           <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
             <polyline points="15 18 9 12 15 6" />
           </svg>
         </button>
-
         <div class="current-year-display" id="current-year" aria-live="polite">1728</div>
-
-        <button
-          type="button"
-          class="year-nav-btn"
-          id="next-year-btn"
-          aria-label="Следующий год"
-          title="Следующий год (→)"
-        >
+        <button type="button" class="year-nav-btn" id="next-year-btn" aria-label="Следующий год" title="Следующий год">
           <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
             <polyline points="9 18 15 12 9 6" />
           </svg>
         </button>
       </div>
-
-      <!-- Шкала со светящейся оранжевой точкой, кликабельными годами и подписями периодов -->
       <div class="timeline-track-area">
         <div class="timeline-track-inner" id="timeline-track-inner">
           <div class="timeline-track-line" aria-hidden="true"></div>
           <div class="timeline-track-progress" id="timeline-track-progress" aria-hidden="true"></div>
-          <div class="timeline-dots" id="timeline-dots" role="tablist" aria-label="Ключевые годы эпохи">
-            <!-- Кликабельные точки и подписи генерируются из data.js -->
-          </div>
+          <div class="timeline-dots" id="timeline-dots" role="tablist" aria-label="Ключевые годы эпохи"></div>
         </div>
       </div>
     </footer>
-
-    <!-- Лёгкое всплывающее уведомление (вместо alert) -->
     <div class="app-toast" id="app-toast" role="status" aria-live="polite" hidden></div>
   </div>
-
-  <!-- Обычное подключение без ES-модулей и fetch(): сначала данные, потом логика -->
   <script src="data.js"></script>
-  <script src="app.js"></script>
+  <script src="app.js?v=2"></script>
 </body>
 </html>
