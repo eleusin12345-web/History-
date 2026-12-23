@@ -43,6 +43,12 @@
     selectedMarker: null,
     progress: createEmptyProgress(),
     cardQuizSessionAnswers: {},
+    audioCtx: null,
+    audioUnlocked: false,
+    audioWarmedUp: false,
+    noiseBuffer: null,
+    lastWhooshAt: 0,
+    lastTickedIdx: -1,
     entModal: {
       isOpen: false,
       view: "setup",
@@ -399,6 +405,207 @@
   function saveSoundPreference() {
     try {
       window.localStorage.setItem(STORAGE_SOUND_KEY, String(state.soundEnabled));
+    } catch (err) {
+      return;
+    }
+  }
+
+  // Создаёт или возвращает единый AudioContext без внешних файлов
+  function ensureAudioContext() {
+    if (state.audioCtx) return state.audioCtx;
+    var AudioCtx = window.AudioContext || window.webkitAudioContext;
+    if (!AudioCtx) return null;
+    try {
+      state.audioCtx = new AudioCtx();
+    } catch (err) {
+      state.audioCtx = null;
+      return null;
+    }
+    return state.audioCtx;
+  }
+
+  // Разблокирует звук строго после первого действия пользователя (требование браузеров)
+  function unlockAudio() {
+    if (!state.soundEnabled) return;
+    var ctx = ensureAudioContext();
+    if (!ctx) return;
+    state.audioUnlocked = true;
+    try {
+      if (ctx.state === "suspended" && typeof ctx.resume === "function") {
+        var resumePromise = ctx.resume();
+        if (resumePromise && typeof resumePromise.catch === "function") {
+          resumePromise.catch(function () { return; });
+        }
+      }
+      // Короткий беззвучный импульс помогает iOS Safari сразу перевести контекст в running
+      if (!state.audioWarmedUp) {
+        state.audioWarmedUp = true;
+        var silent = ctx.createBuffer(1, 1, ctx.sampleRate);
+        var src = ctx.createBufferSource();
+        src.buffer = silent;
+        src.connect(ctx.destination);
+        src.start(0);
+      }
+    } catch (err) {
+      return;
+    }
+  }
+
+  // Возвращает готовый к воспроизведению контекст, если звук включён и разблокирован
+  function getReadyAudioContext() {
+    if (!state.soundEnabled || !state.audioUnlocked) return null;
+    var ctx = ensureAudioContext();
+    if (!ctx || ctx.state === "closed") return null;
+    if (ctx.state === "suspended" && typeof ctx.resume === "function") {
+      try {
+        var resumePromise = ctx.resume();
+        if (resumePromise && typeof resumePromise.catch === "function") {
+          resumePromise.catch(function () { return; });
+        }
+      } catch (err) {
+        return null;
+      }
+    }
+    return ctx;
+  }
+
+  // Кэширует буфер белого шума для мягкого «вуша» камеры
+  function getNoiseBuffer(ctx) {
+    if (state.noiseBuffer) return state.noiseBuffer;
+    try {
+      var durationSec = 0.44;
+      var length = Math.floor(ctx.sampleRate * durationSec);
+      var buffer = ctx.createBuffer(1, length, ctx.sampleRate);
+      var data = buffer.getChannelData(0);
+      for (var i = 0; i < length; i++) {
+        data[i] = Math.random() * 2 - 1;
+      }
+      state.noiseBuffer = buffer;
+      return buffer;
+    } catch (err) {
+      return null;
+    }
+  }
+
+  // 1. Тихий мягкий щелчок/щипок при смене года (чуть выше вперёд, чуть ниже назад)
+  function playYearTick(direction) {
+    var ctx = getReadyAudioContext();
+    if (!ctx) return;
+    try {
+      var now = ctx.currentTime;
+      var osc = ctx.createOscillator();
+      var gain = ctx.createGain();
+      var baseFreq = direction < 0 ? 460 : 540;
+      osc.type = "triangle";
+      osc.frequency.setValueAtTime(baseFreq, now);
+      osc.frequency.exponentialRampToValueAtTime(baseFreq * 0.62, now + 0.065);
+
+      gain.gain.setValueAtTime(0.0001, now);
+      gain.gain.linearRampToValueAtTime(0.055, now + 0.006);
+      gain.gain.exponentialRampToValueAtTime(0.0001, now + 0.085);
+
+      osc.connect(gain);
+      gain.connect(ctx.destination);
+      osc.start(now);
+      osc.stop(now + 0.095);
+    } catch (err) {
+      return;
+    }
+  }
+
+  // 2. Короткий ненавязчивый «вуш» через полосовой фильтр шума при перелёте камеры
+  function playCameraWhoosh() {
+    var ctx = getReadyAudioContext();
+    if (!ctx) return;
+    var perfNow = window.performance.now();
+    if (perfNow - state.lastWhooshAt < 220) return;
+    state.lastWhooshAt = perfNow;
+    try {
+      var buffer = getNoiseBuffer(ctx);
+      if (!buffer) return;
+      var now = ctx.currentTime;
+      var src = ctx.createBufferSource();
+      src.buffer = buffer;
+
+      var filter = ctx.createBiquadFilter();
+      filter.type = "bandpass";
+      filter.Q.setValueAtTime(1.5, now);
+      filter.frequency.setValueAtTime(240, now);
+      filter.frequency.exponentialRampToValueAtTime(920, now + 0.14);
+      filter.frequency.exponentialRampToValueAtTime(340, now + 0.38);
+
+      var gain = ctx.createGain();
+      gain.gain.setValueAtTime(0.0001, now);
+      gain.gain.linearRampToValueAtTime(0.04, now + 0.07);
+      gain.gain.exponentialRampToValueAtTime(0.0001, now + 0.39);
+
+      src.connect(filter);
+      filter.connect(gain);
+      gain.connect(ctx.destination);
+      src.start(now);
+      src.stop(now + 0.41);
+    } catch (err) {
+      return;
+    }
+  }
+
+  // 3а. Приятный двухнотный мажорный аккорд (C5 + E5) при правильном ответе
+  function playCorrectSound() {
+    var ctx = getReadyAudioContext();
+    if (!ctx) return;
+    try {
+      var now = ctx.currentTime;
+      var notes = [
+        { freq: 523.25, delay: 0, dur: 0.34, peak: 0.07 },
+        { freq: 659.25, delay: 0.075, dur: 0.42, peak: 0.075 }
+      ];
+      notes.forEach(function (n) {
+        var t = now + n.delay;
+        var osc = ctx.createOscillator();
+        var gain = ctx.createGain();
+        osc.type = "sine";
+        osc.frequency.setValueAtTime(n.freq, t);
+
+        gain.gain.setValueAtTime(0.0001, t);
+        gain.gain.linearRampToValueAtTime(n.peak, t + 0.015);
+        gain.gain.exponentialRampToValueAtTime(0.0001, t + n.dur);
+
+        osc.connect(gain);
+        gain.connect(ctx.destination);
+        osc.start(t);
+        osc.stop(t + n.dur + 0.02);
+      });
+    } catch (err) {
+      return;
+    }
+  }
+
+  // 3б. Мягкий приглушённый низкий тон при ошибке или окончании времени
+  function playWrongSound() {
+    var ctx = getReadyAudioContext();
+    if (!ctx) return;
+    try {
+      var now = ctx.currentTime;
+      var osc = ctx.createOscillator();
+      var filter = ctx.createBiquadFilter();
+      var gain = ctx.createGain();
+
+      osc.type = "triangle";
+      osc.frequency.setValueAtTime(220, now);
+      osc.frequency.exponentialRampToValueAtTime(155, now + 0.24);
+
+      filter.type = "lowpass";
+      filter.frequency.setValueAtTime(460, now);
+
+      gain.gain.setValueAtTime(0.0001, now);
+      gain.gain.linearRampToValueAtTime(0.085, now + 0.02);
+      gain.gain.exponentialRampToValueAtTime(0.0001, now + 0.28);
+
+      osc.connect(filter);
+      filter.connect(gain);
+      gain.connect(ctx.destination);
+      osc.start(now);
+      osc.stop(now + 0.3);
     } catch (err) {
       return;
     }
@@ -817,6 +1024,10 @@
       w: state.camera.w,
       h: state.camera.h
     };
+    var distance = Math.hypot(goal.x - start.x, goal.y - start.y) + Math.abs(goal.w - start.w);
+    if (distance > 18) {
+      playCameraWhoosh();
+    }
     var duration = 820;
     var startTime = window.performance.now();
     function step(now) {
@@ -916,17 +1127,33 @@
     dom.scrubberThumb.setAttribute("aria-valuenow", String(interpYear));
 
     var nearestIdx = Math.round(floatIdx);
+    // Мягкий щелчок при прохождении через каждый год во время перетягивания ползунка
+    if (state.isScrubbing && state.lastTickedIdx !== nearestIdx) {
+      var scrubDir = nearestIdx >= state.lastTickedIdx ? 1 : -1;
+      state.lastTickedIdx = nearestIdx;
+      playYearTick(scrubDir);
+    }
     var buttons = dom.timelineDots.querySelectorAll(".timeline-dot-btn");
-    buttons.forEach(function (btn, idx) {
-      btn.classList.toggle("is-active", idx === nearestIdx);
-      btn.classList.toggle("is-passed", idx < nearestIdx);
-    });
-    updateMarkersForKeyframe(keyframes[nearestIdx]);
-    if (dom.cardTitle.textContent !== keyframes[nearestIdx].heading) {
-      dom.cardBadge.textContent = keyframes[nearestIdx].badge;
-      dom.cardTitle.textContent = keyframes[nearestIdx].heading;
-      dom.cardText.textContent = keyframes[nearestIdx].text;
-      renderCardQuiz(keyframes[nearestIdx], era.id, false, nearestIdx);
+  // Единая обработка ответа в карточке справа (для клика и горячих клавиш 1–4)
+  function answerCardQuizOption(kf, eraId, kfIdx, optIdx) {
+    if (!kf || !kf.quiz || !Array.isArray(kf.quiz.options)) return;
+    if (optIdx < 0 || optIdx >= kf.quiz.options.length) return;
+    var qid = getQuestionId(eraId, kf.year);
+    if (state.cardQuizSessionAnswers[qid]) return;
+    stopAutoplay();
+    var ok = optIdx === kf.quiz.correctIndex;
+    state.cardQuizSessionAnswers[qid] = { selectedIndex: optIdx, isCorrect: ok };
+    recordAnswer(qid, ok);
+    if (ok) {
+      playCorrectSound();
+    } else {
+      playWrongSound();
+    }
+    renderCardQuiz(kf, eraId, true, kfIdx);
+    if (dom.infoCardBody) {
+      window.setTimeout(function () {
+        dom.infoCardBody.scrollTo({ top: dom.infoCardBody.scrollHeight, behavior: "smooth" });
+      }, 60);
     }
   }
 
@@ -1007,16 +1234,7 @@
         }
       } else {
         btn.addEventListener("click", function () {
-          stopAutoplay();
-          var ok = optIdx === quiz.correctIndex;
-          state.cardQuizSessionAnswers[qid] = { selectedIndex: optIdx, isCorrect: ok };
-          recordAnswer(qid, ok);
-          renderCardQuiz(kf, eraId, true, kfIdx);
-          if (dom.infoCardBody) {
-            window.setTimeout(function () {
-              dom.infoCardBody.scrollTo({ top: dom.infoCardBody.scrollHeight, behavior: "smooth" });
-            }, 60);
-          }
+          answerCardQuizOption(kf, eraId, kfIdx, optIdx);
         });
       }
       grid.appendChild(btn);
@@ -1206,7 +1424,9 @@
 
     if (isCorrect) {
       state.entModal.sessionCorrect += 1;
+      playCorrectSound();
     } else {
+      playWrongSound();
       state.entModal.sessionMistakes.push({
         year: q.year,
         eraTitle: q.eraTitle,
@@ -2079,8 +2299,13 @@
     var keyframes = era.keyframes;
     if (!keyframes.length) return;
 
+    var prevIdx = state.keyframeIndex;
     var clamped = clamp(index, 0, keyframes.length - 1);
     state.keyframeIndex = clamped;
+    if (!opts.instantYear && prevIdx !== clamped && state.lastTickedIdx !== clamped) {
+      playYearTick(clamped > prevIdx ? 1 : -1);
+    }
+    state.lastTickedIdx = clamped;
     var kf = keyframes[clamped];
     var percent = getDotPercent(clamped, keyframes.length);
     state.currentProgress = percent / 100;
@@ -2134,6 +2359,11 @@
   }
 
   function bindEvents() {
+    // Разблокировка Web Audio при первом любом взаимодействии
+    ["pointerdown", "click", "touchend", "keydown"].forEach(function (evName) {
+      document.addEventListener(evName, unlockAudio, { capture: true, passive: true });
+    });
+
     dom.epochMenuBtn.addEventListener("click", function (event) {
       event.stopPropagation();
       setDropdownOpen(!state.dropdownOpen);
@@ -2156,65 +2386,83 @@
       state.soundEnabled = !state.soundEnabled;
       saveSoundPreference();
       renderSoundButton();
-      showToast(state.soundEnabled ? "Звук включён (эффекты появятся на шаге 6)" : "Звук выключен");
-    });
-    dom.prevYearBtn.addEventListener("click", function () {
-      stopAutoplay();
-      selectKeyframe(state.keyframeIndex - 1);
-    });
-    dom.nextYearBtn.addEventListener("click", function () {
-      stopAutoplay();
-      selectKeyframe(state.keyframeIndex + 1);
-    });
-    dom.playBtn.addEventListener("click", toggleAutoplay);
-    dom.popoverCloseBtn.addEventListener("click", closeMarkerPopover);
-    dom.sheetToggleBtn.addEventListener("click", function () {
-      if (isMobileViewport()) setSheetExpanded(!state.sheetExpanded);
-    });
-    dom.infoCardHeader.addEventListener("click", function () {
-      if (isMobileViewport()) setSheetExpanded(!state.sheetExpanded);
-    });
-    document.addEventListener("keydown", function (event) {
-      if (event.key === "Escape") {
-        if (state.entModal.isOpen) {
-          closeEntModal();
-          return;
-        }
-        if (state.dropdownOpen) setDropdownOpen(false);
-        closeMarkerPopover();
-        return;
+      if (state.soundEnabled) {
+        unlockAudio();
+        playYearTick(1);
+        showToast("Звук включён");
+      } else {
+        showToast("Звук выключен");
       }
+    });
       var tag = event.target && event.target.tagName;
-      if (tag === "INPUT" || tag === "TEXTAREA" || tag === "SELECT") return;
+      if (tag === "INPUT" || tag === "TEXTAREA" || tag === "SELECT" || (event.target && event.target.isContentEditable)) return;
+      if (event.ctrlKey || event.metaKey || event.altKey) return;
+
+      var key = event.key;
       if (state.entModal.isOpen) {
         if (state.entModal.view === "play") {
           var q = state.entModal.questions[state.entModal.index];
-          if (!state.entModal.answered && q && ["1", "2", "3", "4"].indexOf(event.key) !== -1) {
-            var opt = parseInt(event.key, 10) - 1;
-            if (opt < q.options.length) submitEntAnswer(opt, false);
-          } else if (state.entModal.answered && event.key === "Enter") {
+          if (!state.entModal.answered && q && ["1", "2", "3", "4"].indexOf(key) !== -1) {
+            var opt = parseInt(key, 10) - 1;
+            if (opt < q.options.length) {
+              event.preventDefault();
+              submitEntAnswer(opt, false);
+            }
+          } else if (state.entModal.answered && key === "Enter") {
             event.preventDefault();
             nextEntQuestion();
           }
         }
         return;
       }
-      if (event.key === "ArrowLeft") {
+
+      // Клавиши 1–4 выбирают ответ в мини-тесте справа
+      if (["1", "2", "3", "4"].indexOf(key) !== -1) {
+        var curEra = getCurrentEra();
+        var curKf = curEra && curEra.keyframes ? curEra.keyframes[state.keyframeIndex] : null;
+        if (curKf && curKf.quiz && Array.isArray(curKf.quiz.options)) {
+          var cardOpt = parseInt(key, 10) - 1;
+          if (cardOpt < curKf.quiz.options.length) {
+            event.preventDefault();
+            answerCardQuizOption(curKf, curEra.id, state.keyframeIndex, cardOpt);
+          }
+        }
+        return;
+      }
+
+      // Enter после ответа в мини-тесте сразу переводит к следующему году (или в тест ЕНТ)
+      if (key === "Enter") {
+        var activeEl = document.activeElement;
+        var isOtherBtn = activeEl && activeEl.tagName === "BUTTON" && dom.quizSlot && !dom.quizSlot.contains(activeEl);
+        if (!isOtherBtn) {
+          var eraNow = getCurrentEra();
+          var kfNow = eraNow && eraNow.keyframes ? eraNow.keyframes[state.keyframeIndex] : null;
+          if (kfNow && state.cardQuizSessionAnswers[getQuestionId(eraNow.id, kfNow.year)]) {
+            event.preventDefault();
+            stopAutoplay();
+            if (state.keyframeIndex >= eraNow.keyframes.length - 1) {
+              openEntModal("setup");
+            } else {
+              selectKeyframe(state.keyframeIndex + 1);
+              if (dom.infoCardBody) dom.infoCardBody.scrollTo({ top: 0, behavior: "smooth" });
+            }
+          }
+        }
+        return;
+      }
+
+      if (key === "ArrowLeft") {
+        event.preventDefault();
         stopAutoplay();
         selectKeyframe(state.keyframeIndex - 1);
-      } else if (event.key === "ArrowRight") {
+      } else if (key === "ArrowRight") {
+        event.preventDefault();
         stopAutoplay();
         selectKeyframe(state.keyframeIndex + 1);
-      } else if (event.key === " ") {
+      } else if (key === " " || event.code === "Space") {
         event.preventDefault();
         toggleAutoplay();
       }
-    });
-    window.addEventListener("resize", function () {
-      if (!isMobileViewport() && state.sheetExpanded) {
-        setSheetExpanded(false);
-      }
-      positionMarkerPopover();
     });
     bindMobileSheetGestures();
     bindTimelineScrubber();
