@@ -5,12 +5,14 @@
   var BG_IMAGE_URL = "";
   var SVG_NS = "http://www.w3.org/2000/svg";
   var STORAGE_SOUND_KEY = "ent_atlas_sound_enabled";
+  var STORAGE_PROGRESS_KEY = "ent_atlas_progress_v1";
   var WORLD_W = 1200;
   var WORLD_H = 700;
   var MIN_CAM_W = 280;
   var MAX_CAM_W = 1480;
   var AUTOPLAY_INTERVAL_MS = 3600;
   var DEFAULT_CAMERA = { x: 0, y: 0, w: 1200, h: 700 };
+  var OPTION_LETTERS = ["A", "B", "C", "D"];
 
   var state = {
     eraIndex: 0,
@@ -38,10 +40,249 @@
     territoryNodes: {},
     territoryCurrent: {},
     markerNodes: {},
-    selectedMarker: null
+    selectedMarker: null,
+    progress: createEmptyProgress(),
+    cardQuizSessionAnswers: {},
+    entModal: {
+      isOpen: false,
+      view: "setup",
+      mode: "all",
+      count: 0,
+      shuffle: true,
+      timerSeconds: 0,
+      timerRemaining: 0,
+      timerInterval: null,
+      questions: [],
+      index: 0,
+      answered: false,
+      selectedIndex: -1,
+      timedOut: false,
+      sessionCorrect: 0,
+      sessionMistakes: [],
+      confirmReset: false
+    }
   };
 
   var dom = {};
+
+  function createEmptyProgress() {
+    return {
+      completedIds: {},
+      attemptedIds: {},
+      wrongIds: [],
+      totalAnswered: 0,
+      totalCorrect: 0
+    };
+  }
+
+  function getQuestionId(eraId, year) {
+    return String(eraId) + ":" + String(year);
+  }
+
+  function loadProgress() {
+    try {
+      var raw = window.localStorage.getItem(STORAGE_PROGRESS_KEY);
+      if (!raw) {
+        state.progress = createEmptyProgress();
+        return;
+      }
+      var parsed = JSON.parse(raw);
+      if (!parsed || typeof parsed !== "object") {
+        state.progress = createEmptyProgress();
+        return;
+      }
+      state.progress = {
+        completedIds: parsed.completedIds && typeof parsed.completedIds === "object" ? parsed.completedIds : {},
+        attemptedIds: parsed.attemptedIds && typeof parsed.attemptedIds === "object" ? parsed.attemptedIds : {},
+        wrongIds: Array.isArray(parsed.wrongIds) ? parsed.wrongIds.slice() : [],
+        totalAnswered: Number(parsed.totalAnswered) > 0 ? Math.floor(Number(parsed.totalAnswered)) : 0,
+        totalCorrect: Number(parsed.totalCorrect) >= 0 ? Math.floor(Number(parsed.totalCorrect)) : 0
+      };
+    } catch (err) {
+      state.progress = createEmptyProgress();
+    }
+  }
+
+  function saveProgress() {
+    try {
+      window.localStorage.setItem(STORAGE_PROGRESS_KEY, JSON.stringify(state.progress));
+    } catch (err) {
+      return;
+    }
+  }
+
+  function resetAllProgress() {
+    state.progress = createEmptyProgress();
+    state.cardQuizSessionAnswers = {};
+    saveProgress();
+    updateEntBadge();
+    updateQuizStatusPill();
+    updateTimelineCompletionMarks();
+    var era = getCurrentEra();
+    var kf = era.keyframes[state.keyframeIndex];
+    if (kf) renderCardQuiz(kf, era.id, true);
+    showToast("Прогресс очищен");
+  }
+
+  function recordAnswer(questionId, isCorrect) {
+    state.progress.totalAnswered += 1;
+    state.progress.attemptedIds[questionId] = true;
+    var wrongPos = state.progress.wrongIds.indexOf(questionId);
+    if (isCorrect) {
+      state.progress.totalCorrect += 1;
+      state.progress.completedIds[questionId] = true;
+      if (wrongPos !== -1) {
+        state.progress.wrongIds.splice(wrongPos, 1);
+      }
+    } else {
+      if (wrongPos === -1) {
+        state.progress.wrongIds.push(questionId);
+      }
+    }
+    saveProgress();
+    updateEntBadge();
+    updateQuizStatusPill();
+    updateTimelineCompletionMarks();
+  }
+
+  function getAccuracyPercent() {
+    if (!state.progress.totalAnswered) return 0;
+    return Math.round((state.progress.totalCorrect / state.progress.totalAnswered) * 100);
+  }
+
+  function collectAllQuestions() {
+    var list = [];
+    if (!window.ENT_DATA || !Array.isArray(window.ENT_DATA.eras)) return list;
+    window.ENT_DATA.eras.forEach(function (era) {
+      if (!era.available || !Array.isArray(era.keyframes)) return;
+      era.keyframes.forEach(function (kf) {
+        if (!kf.quiz || !Array.isArray(kf.quiz.options) || kf.quiz.options.length < 2) return;
+        list.push({
+          id: getQuestionId(era.id, kf.year),
+          eraId: era.id,
+          eraTitle: era.title,
+          year: kf.year,
+          heading: kf.heading,
+          question: kf.quiz.question,
+          options: kf.quiz.options.slice(),
+          correctIndex: kf.quiz.correctIndex,
+          explanation: kf.quiz.explanation || ""
+        });
+      });
+    });
+    return list;
+  }
+
+  function getAvailableWrongQuestions() {
+    var all = collectAllQuestions();
+    return all.filter(function (q) {
+      return state.progress.wrongIds.indexOf(q.id) !== -1;
+    });
+  }
+
+  function countCompletedInCurrentEra() {
+    var era = getCurrentEra();
+    var count = 0;
+    (era.keyframes || []).forEach(function (kf) {
+      if (state.progress.completedIds[getQuestionId(era.id, kf.year)]) {
+        count += 1;
+      }
+    });
+    return count;
+  }
+
+  function countCompletedTotal(allQuestions) {
+    var count = 0;
+    allQuestions.forEach(function (q) {
+      if (state.progress.completedIds[q.id]) count += 1;
+    });
+    return count;
+  }
+
+  function shuffleArray(arr) {
+    for (var i = arr.length - 1; i > 0; i--) {
+      var j = Math.floor(Math.random() * (i + 1));
+      var tmp = arr[i];
+      arr[i] = arr[j];
+      arr[j] = tmp;
+    }
+    return arr;
+  }
+
+  function prepareQuizItem(q, shouldShuffle) {
+    var indexed = q.options.map(function (text, idx) {
+      return { text: text, isCorrect: idx === q.correctIndex };
+    });
+    if (shouldShuffle) {
+      shuffleArray(indexed);
+    }
+    var newCorrectIndex = 0;
+    for (var i = 0; i < indexed.length; i++) {
+      if (indexed[i].isCorrect) {
+        newCorrectIndex = i;
+        break;
+      }
+    }
+    return {
+      id: q.id,
+      eraId: q.eraId,
+      eraTitle: q.eraTitle,
+      year: q.year,
+      heading: q.heading,
+      question: q.question,
+      options: indexed.map(function (o) { return o.text; }),
+      correctIndex: newCorrectIndex,
+      explanation: q.explanation
+    };
+  }
+
+  function updateEntBadge() {
+    if (!dom.entMistakesBadge) return;
+    var wrongCount = getAvailableWrongQuestions().length;
+    if (wrongCount > 0) {
+      dom.entMistakesBadge.textContent = String(wrongCount);
+      dom.entMistakesBadge.hidden = false;
+    } else {
+      dom.entMistakesBadge.hidden = true;
+    }
+  }
+
+  function updateQuizStatusPill() {
+    if (!dom.quizStatusPill) return;
+    var era = getCurrentEra();
+    var total = (era.keyframes || []).length;
+    var done = countCompletedInCurrentEra();
+    if (state.progress.totalAnswered > 0) {
+      dom.quizStatusPill.textContent = done + "/" + total + " · " + getAccuracyPercent() + "%";
+    } else {
+      dom.quizStatusPill.textContent = done + "/" + total;
+    }
+    dom.quizStatusPill.classList.toggle("is-done", total > 0 && done === total);
+  }
+
+  function updateTimelineCompletionMarks() {
+    if (!dom.timelineDots) return;
+    var era = getCurrentEra();
+    var keyframes = era.keyframes || [];
+    var buttons = dom.timelineDots.querySelectorAll(".timeline-dot-btn");
+    buttons.forEach(function (btn, idx) {
+      var kf = keyframes[idx];
+      if (!kf) return;
+      var qid = getQuestionId(era.id, kf.year);
+      var isCompleted = Boolean(state.progress.completedIds[qid]);
+      var isMistake = !isCompleted && state.progress.wrongIds.indexOf(qid) !== -1;
+      btn.classList.toggle("is-completed", isCompleted);
+      btn.classList.toggle("is-mistake", isMistake);
+      var baseLabel = kf.year + " год: " + kf.heading;
+      if (isCompleted) {
+        btn.setAttribute("aria-label", baseLabel + " (пройдено)");
+      } else if (isMistake) {
+        btn.setAttribute("aria-label", baseLabel + " (была ошибка)");
+      } else {
+        btn.setAttribute("aria-label", baseLabel);
+      }
+    });
+  }
 
   function lerp(a, b, t) {
     return a + (b - a) * t;
@@ -186,8 +427,6 @@
     return (index / (total - 1)) * 100;
   }
 
-  // Добавляет элементы, которые не меняют исходный index.html:
-  // кнопку Play/Pause, ползунок скраббинга и всплывающую подсказку маркеров
   function ensureDynamicControls() {
     var yearRow = document.querySelector(".timeline-year-row");
     if (yearRow && !document.getElementById("play-toggle-btn")) {
@@ -497,7 +736,7 @@
     var top = pos.y - popH - 22;
 
     var minTop = mobile ? 66 : 82;
-    var maxRight = mobile ? window.innerWidth - 14 : window.innerWidth - 392;
+    var maxRight = mobile ? window.innerWidth - 14 : window.innerWidth - 408;
     if (maxRight < popW + 24) {
       maxRight = window.innerWidth - 14;
     }
@@ -633,7 +872,6 @@
     state.morphAnimFrame = window.requestAnimationFrame(step);
   }
 
-  // Плавная интерполяция всей сцены в реальном времени при перетягивании ползунка
   function renderInterpolatedScene(ratio) {
     var era = getCurrentEra();
     var keyframes = era.keyframes;
@@ -688,7 +926,753 @@
       dom.cardBadge.textContent = keyframes[nearestIdx].badge;
       dom.cardTitle.textContent = keyframes[nearestIdx].heading;
       dom.cardText.textContent = keyframes[nearestIdx].text;
+      renderCardQuiz(keyframes[nearestIdx], era.id, false, nearestIdx);
     }
+  }
+
+  function renderCardQuiz(kf, eraId, forceRender, indexOverride) {
+    if (!dom.quizSlot) return;
+    var era = getCurrentEra();
+    var kfIdx = indexOverride !== undefined ? indexOverride : state.keyframeIndex;
+    var qid = getQuestionId(eraId, kf.year);
+    if (!forceRender && dom.quizSlot.getAttribute("data-qid") === qid) {
+      return;
+    }
+    dom.quizSlot.setAttribute("data-qid", qid);
+    dom.quizSlot.innerHTML = "";
+
+    var quiz = kf.quiz;
+    if (!quiz || !Array.isArray(quiz.options) || !quiz.options.length) {
+      var emptyMsg = document.createElement("p");
+      emptyMsg.className = "quiz-question-text";
+      emptyMsg.textContent = "Для этого года вопрос скоро появится.";
+      dom.quizSlot.appendChild(emptyMsg);
+      return;
+    }
+
+    var sessionAns = state.cardQuizSessionAnswers[qid] || null;
+    var isCompletedEver = Boolean(state.progress.completedIds[qid]);
+    var isWrongEver = !isCompletedEver && state.progress.wrongIds.indexOf(qid) !== -1;
+
+    var metaRow = document.createElement("div");
+    metaRow.className = "quiz-meta-row";
+    var yearChip = document.createElement("span");
+    yearChip.className = "quiz-tag-chip";
+    yearChip.textContent = kf.year + " г.";
+    metaRow.appendChild(yearChip);
+
+    if (isCompletedEver) {
+      var doneChip = document.createElement("span");
+      doneChip.className = "quiz-tag-chip is-done";
+      doneChip.textContent = "✓ Пройдено";
+      metaRow.appendChild(doneChip);
+    } else if (isWrongEver) {
+      var wrongChip = document.createElement("span");
+      wrongChip.className = "quiz-tag-chip is-wrong";
+      wrongChip.textContent = "Повторить ошибку";
+      metaRow.appendChild(wrongChip);
+    }
+    dom.quizSlot.appendChild(metaRow);
+
+    var qText = document.createElement("p");
+    qText.className = "quiz-question-text";
+    qText.textContent = quiz.question;
+    dom.quizSlot.appendChild(qText);
+
+    var grid = document.createElement("div");
+    grid.className = "quiz-options-grid";
+
+    quiz.options.forEach(function (optText, optIdx) {
+      var btn = document.createElement("button");
+      btn.type = "button";
+      btn.className = "quiz-option-btn";
+
+      var letter = document.createElement("span");
+      letter.className = "quiz-opt-letter";
+      letter.textContent = OPTION_LETTERS[optIdx] || String(optIdx + 1);
+      var label = document.createElement("span");
+      label.className = "quiz-opt-text";
+      label.textContent = optText;
+      btn.appendChild(letter);
+      btn.appendChild(label);
+
+      if (sessionAns) {
+        btn.disabled = true;
+        if (optIdx === quiz.correctIndex) {
+          btn.classList.add("is-correct");
+        } else if (optIdx === sessionAns.selectedIndex && !sessionAns.isCorrect) {
+          btn.classList.add("is-wrong");
+        } else {
+          btn.classList.add("is-dimmed");
+        }
+      } else {
+        btn.addEventListener("click", function () {
+          stopAutoplay();
+          var ok = optIdx === quiz.correctIndex;
+          state.cardQuizSessionAnswers[qid] = { selectedIndex: optIdx, isCorrect: ok };
+          recordAnswer(qid, ok);
+          renderCardQuiz(kf, eraId, true, kfIdx);
+          if (dom.infoCardBody) {
+            window.setTimeout(function () {
+              dom.infoCardBody.scrollTo({ top: dom.infoCardBody.scrollHeight, behavior: "smooth" });
+            }, 60);
+          }
+        });
+      }
+      grid.appendChild(btn);
+    });
+    dom.quizSlot.appendChild(grid);
+
+    if (sessionAns) {
+      var fb = document.createElement("div");
+      fb.className = "quiz-feedback " + (sessionAns.isCorrect ? "is-correct" : "is-wrong");
+      var fbHead = document.createElement("div");
+      fbHead.className = "quiz-feedback-head";
+      var fbTitle = document.createElement("span");
+      fbTitle.className = "quiz-feedback-title";
+      fbTitle.textContent = sessionAns.isCorrect ? "Верно!" : "Неверно";
+      fbHead.appendChild(fbTitle);
+
+      var retryBtn = document.createElement("button");
+      retryBtn.type = "button";
+      retryBtn.className = "quiz-retry-link";
+      retryBtn.textContent = "Ещё раз";
+      retryBtn.addEventListener("click", function () {
+        delete state.cardQuizSessionAnswers[qid];
+        renderCardQuiz(kf, eraId, true, kfIdx);
+      });
+      fbHead.appendChild(retryBtn);
+
+      var fbText = document.createElement("p");
+      fbText.className = "quiz-feedback-text";
+      fbText.textContent = quiz.explanation || "";
+      fb.appendChild(fbHead);
+      fb.appendChild(fbText);
+      dom.quizSlot.appendChild(fb);
+    }
+
+    var navRow = document.createElement("div");
+    navRow.className = "quiz-nav-row";
+
+    var restartBtn = document.createElement("button");
+    restartBtn.type = "button";
+    restartBtn.className = "quiz-nav-btn quiz-nav-btn-secondary";
+    restartBtn.textContent = "Сначала";
+    restartBtn.addEventListener("click", function () {
+      stopAutoplay();
+      state.cardQuizSessionAnswers = {};
+      selectKeyframe(0);
+      var firstKf = era.keyframes[0];
+      if (firstKf) renderCardQuiz(firstKf, era.id, true, 0);
+      if (dom.infoCardBody) dom.infoCardBody.scrollTo({ top: 0, behavior: "smooth" });
+    });
+
+    var isLast = kfIdx >= era.keyframes.length - 1;
+    var nextBtn = document.createElement("button");
+    nextBtn.type = "button";
+    nextBtn.className = "quiz-nav-btn quiz-nav-btn-primary" + (sessionAns ? " is-ready" : "");
+    nextBtn.textContent = isLast ? "Тест ЕНТ →" : "Дальше →";
+    nextBtn.addEventListener("click", function () {
+      stopAutoplay();
+      if (isLast) {
+        openEntModal("setup");
+      } else {
+        selectKeyframe(kfIdx + 1);
+        if (dom.infoCardBody) dom.infoCardBody.scrollTo({ top: 0, behavior: "smooth" });
+      }
+    });
+
+    navRow.appendChild(restartBtn);
+    navRow.appendChild(nextBtn);
+    dom.quizSlot.appendChild(navRow);
+  }
+
+  function clearEntTimer() {
+    if (state.entModal.timerInterval) {
+      window.clearInterval(state.entModal.timerInterval);
+      state.entModal.timerInterval = null;
+    }
+  }
+
+  function openEntModal(initialView, forceMode) {
+    stopAutoplay();
+    setDropdownOpen(false);
+    closeMarkerPopover();
+    clearEntTimer();
+
+    var allCount = collectAllQuestions().length;
+    var wrongCount = getAvailableWrongQuestions().length;
+
+    state.entModal.isOpen = true;
+    state.entModal.view = initialView || "setup";
+    state.entModal.confirmReset = false;
+    if (forceMode === "wrong" && wrongCount > 0) {
+      state.entModal.mode = "wrong";
+    } else if (state.entModal.mode === "wrong" && wrongCount === 0) {
+      state.entModal.mode = "all";
+    }
+    var poolLen = state.entModal.mode === "wrong" ? wrongCount : allCount;
+    if (!state.entModal.count || state.entModal.count > poolLen) {
+      state.entModal.count = poolLen;
+    }
+
+    dom.entModal.hidden = false;
+    renderEntModal();
+    if (dom.entModalBody) dom.entModalBody.scrollTop = 0;
+  }
+
+  function closeEntModal() {
+    clearEntTimer();
+    state.entModal.isOpen = false;
+    state.entModal.confirmReset = false;
+    dom.entModal.hidden = true;
+    updateTimelineCompletionMarks();
+    updateQuizStatusPill();
+    updateEntBadge();
+    var era = getCurrentEra();
+    var kf = era.keyframes[state.keyframeIndex];
+    if (kf) renderCardQuiz(kf, era.id, true, state.keyframeIndex);
+  }
+
+  function startEntSession(modeOverride) {
+    clearEntTimer();
+    if (modeOverride) {
+      state.entModal.mode = modeOverride;
+    }
+    var pool = state.entModal.mode === "wrong" ? getAvailableWrongQuestions() : collectAllQuestions();
+    if (!pool.length) {
+      showToast("Нет вопросов для выбранного режима");
+      return;
+    }
+    var working = pool.slice();
+    if (state.entModal.shuffle) {
+      shuffleArray(working);
+    }
+    var limit = state.entModal.count > 0 ? Math.min(state.entModal.count, working.length) : working.length;
+    var selected = working.slice(0, limit).map(function (q) {
+      return prepareQuizItem(q, state.entModal.shuffle);
+    });
+
+    state.entModal.questions = selected;
+    state.entModal.index = 0;
+    state.entModal.answered = false;
+    state.entModal.selectedIndex = -1;
+    state.entModal.timedOut = false;
+    state.entModal.sessionCorrect = 0;
+    state.entModal.sessionMistakes = [];
+    state.entModal.view = "play";
+    renderEntModal();
+    startQuestionTimer();
+  }
+
+  function startQuestionTimer() {
+    clearEntTimer();
+    if (!state.entModal.timerSeconds || state.entModal.view !== "play" || state.entModal.answered) {
+      return;
+    }
+    state.entModal.timerRemaining = state.entModal.timerSeconds;
+    updateTimerDisplay();
+    state.entModal.timerInterval = window.setInterval(function () {
+      if (!state.entModal.isOpen || state.entModal.view !== "play" || state.entModal.answered) {
+        clearEntTimer();
+        return;
+      }
+      state.entModal.timerRemaining -= 1;
+      updateTimerDisplay();
+      if (state.entModal.timerRemaining <= 0) {
+        clearEntTimer();
+        submitEntAnswer(-1, true);
+      }
+    }, 1000);
+  }
+
+  function updateTimerDisplay() {
+    var timerEl = document.getElementById("ent-timer-pill");
+    if (!timerEl) return;
+    timerEl.textContent = "⏱ " + state.entModal.timerRemaining + " с";
+    timerEl.classList.toggle("is-urgent", state.entModal.timerRemaining <= 5);
+  }
+
+  function submitEntAnswer(optIdx, timedOut) {
+    if (state.entModal.answered) return;
+    clearEntTimer();
+    var q = state.entModal.questions[state.entModal.index];
+    if (!q) return;
+
+    var isCorrect = !timedOut && optIdx === q.correctIndex;
+    state.entModal.answered = true;
+    state.entModal.selectedIndex = optIdx;
+    state.entModal.timedOut = Boolean(timedOut);
+
+    if (isCorrect) {
+      state.entModal.sessionCorrect += 1;
+    } else {
+      state.entModal.sessionMistakes.push({
+        year: q.year,
+        eraTitle: q.eraTitle,
+        question: q.question,
+        correctText: q.options[q.correctIndex],
+        explanation: q.explanation,
+        timedOut: Boolean(timedOut)
+      });
+    }
+    recordAnswer(q.id, isCorrect);
+    renderEntModal();
+  }
+
+  function nextEntQuestion() {
+    clearEntTimer();
+    if (state.entModal.index >= state.entModal.questions.length - 1) {
+      state.entModal.view = "result";
+      renderEntModal();
+    } else {
+      state.entModal.index += 1;
+      state.entModal.answered = false;
+      state.entModal.selectedIndex = -1;
+      state.entModal.timedOut = false;
+      renderEntModal();
+      startQuestionTimer();
+    }
+    if (dom.entModalBody) dom.entModalBody.scrollTop = 0;
+  }
+
+  function getCountChoices(poolLen) {
+    if (poolLen <= 3) return [poolLen];
+    var choices = [];
+    if (poolLen > 3 && poolLen <= 5) {
+      choices.push(3);
+    } else {
+      choices.push(5);
+      if (poolLen > 10) choices.push(10);
+      if (poolLen > 15) choices.push(15);
+    }
+    choices.push(poolLen);
+    return choices;
+  }
+
+  function renderEntModal() {
+    if (!dom.entModalBody) return;
+    dom.entModalBody.innerHTML = "";
+    if (state.entModal.view === "setup") {
+      renderEntSetup();
+    } else if (state.entModal.view === "play") {
+      renderEntPlay();
+    } else {
+      renderEntResults();
+    }
+  }
+
+  function renderEntSetup() {
+    var allQuestions = collectAllQuestions();
+    var wrongQuestions = getAvailableWrongQuestions();
+    var completedCount = countCompletedTotal(allQuestions);
+    var accuracy = getAccuracyPercent();
+
+    var statsGrid = document.createElement("div");
+    statsGrid.className = "ent-stats-grid";
+
+    var c1 = document.createElement("div");
+    c1.className = "ent-stat-card";
+    c1.innerHTML = "<span class=\"ent-stat-value\">" + completedCount + " / " + allQuestions.length + "</span><span class=\"ent-stat-label\">Пройдено лет</span>";
+
+    var c2 = document.createElement("div");
+    c2.className = "ent-stat-card";
+    c2.innerHTML =
+      "<span class=\"ent-stat-value is-teal\">" + accuracy + "%</span>" +
+      "<span class=\"ent-stat-label\">Точность ответов</span>" +
+      "<div class=\"ent-stat-bar\"><div class=\"ent-stat-bar-fill\" style=\"width:" + accuracy + "%\"></div></div>";
+
+    var c3 = document.createElement("div");
+    c3.className = "ent-stat-card";
+    c3.innerHTML = "<span class=\"ent-stat-value" + (wrongQuestions.length > 0 ? " is-red" : "") + "\">" + wrongQuestions.length + "</span><span class=\"ent-stat-label\">Ошибок в базе</span>";
+
+    statsGrid.appendChild(c1);
+    statsGrid.appendChild(c2);
+    statsGrid.appendChild(c3);
+    dom.entModalBody.appendChild(statsGrid);
+
+    var modeSec = document.createElement("div");
+    modeSec.className = "ent-section";
+    var modeLabel = document.createElement("span");
+    modeLabel.className = "ent-section-label";
+    modeLabel.textContent = "Какие вопросы взять";
+    var modePills = document.createElement("div");
+    modePills.className = "ent-pill-group";
+
+    var allBtn = document.createElement("button");
+    allBtn.type = "button";
+    allBtn.className = "ent-pill-btn" + (state.entModal.mode === "all" ? " is-selected" : "");
+    allBtn.textContent = "Все вопросы (" + allQuestions.length + ")";
+    allBtn.addEventListener("click", function () {
+      state.entModal.mode = "all";
+      state.entModal.count = allQuestions.length;
+      renderEntModal();
+    });
+
+    var wrongBtn = document.createElement("button");
+    wrongBtn.type = "button";
+    wrongBtn.className = "ent-pill-btn is-error-filter" + (state.entModal.mode === "wrong" ? " is-selected" : "");
+    wrongBtn.disabled = wrongQuestions.length === 0;
+    wrongBtn.textContent = "Повторить ошибки (" + wrongQuestions.length + ")";
+    wrongBtn.addEventListener("click", function () {
+      if (!wrongQuestions.length) return;
+      state.entModal.mode = "wrong";
+      state.entModal.count = wrongQuestions.length;
+      renderEntModal();
+    });
+
+    modePills.appendChild(allBtn);
+    modePills.appendChild(wrongBtn);
+    modeSec.appendChild(modeLabel);
+    modeSec.appendChild(modePills);
+    dom.entModalBody.appendChild(modeSec);
+
+    var poolLen = state.entModal.mode === "wrong" ? wrongQuestions.length : allQuestions.length;
+    if (poolLen > 0) {
+      if (!state.entModal.count || state.entModal.count > poolLen) {
+        state.entModal.count = poolLen;
+      }
+      var countSec = document.createElement("div");
+      countSec.className = "ent-section";
+      var countLabel = document.createElement("span");
+      countLabel.className = "ent-section-label";
+      countLabel.textContent = "Количество вопросов";
+      var countPills = document.createElement("div");
+      countPills.className = "ent-pill-group";
+
+      getCountChoices(poolLen).forEach(function (val) {
+        var btn = document.createElement("button");
+        btn.type = "button";
+        btn.className = "ent-pill-btn" + (state.entModal.count === val ? " is-selected" : "");
+        btn.textContent = val === poolLen ? "Все (" + val + ")" : String(val);
+        btn.addEventListener("click", function () {
+          state.entModal.count = val;
+          renderEntModal();
+        });
+        countPills.appendChild(btn);
+      });
+      countSec.appendChild(countLabel);
+      countSec.appendChild(countPills);
+      dom.entModalBody.appendChild(countSec);
+    }
+
+    var timerSec = document.createElement("div");
+    timerSec.className = "ent-section";
+    var timerLabel = document.createElement("span");
+    timerLabel.className = "ent-section-label";
+    timerLabel.textContent = "Таймер на вопрос";
+    var timerPills = document.createElement("div");
+    timerPills.className = "ent-pill-group";
+
+    [
+      { value: 0, label: "Без таймера" },
+      { value: 15, label: "15 сек" },
+      { value: 30, label: "30 сек" },
+      { value: 45, label: "45 сек" }
+    ].forEach(function (item) {
+      var btn = document.createElement("button");
+      btn.type = "button";
+      btn.className = "ent-pill-btn" + (state.entModal.timerSeconds === item.value ? " is-selected" : "");
+      btn.textContent = item.label;
+      btn.addEventListener("click", function () {
+        state.entModal.timerSeconds = item.value;
+        renderEntModal();
+      });
+      timerPills.appendChild(btn);
+    });
+    timerSec.appendChild(timerLabel);
+    timerSec.appendChild(timerPills);
+    dom.entModalBody.appendChild(timerSec);
+
+    var shuffleRow = document.createElement("button");
+    shuffleRow.type = "button";
+    shuffleRow.className = "ent-toggle-row";
+    shuffleRow.setAttribute("aria-pressed", String(state.entModal.shuffle));
+    var shText = document.createElement("span");
+    shText.className = "ent-toggle-text";
+    shText.textContent = "Перемешивать вопросы и варианты ответов";
+    var shSwitch = document.createElement("span");
+    shSwitch.className = "ent-switch" + (state.entModal.shuffle ? " is-on" : "");
+    shSwitch.setAttribute("aria-hidden", "true");
+    shuffleRow.appendChild(shText);
+    shuffleRow.appendChild(shSwitch);
+    shuffleRow.addEventListener("click", function () {
+      state.entModal.shuffle = !state.entModal.shuffle;
+      renderEntModal();
+    });
+    dom.entModalBody.appendChild(shuffleRow);
+
+    var actions = document.createElement("div");
+    actions.className = "ent-modal-actions";
+
+    var startBtn = document.createElement("button");
+    startBtn.type = "button";
+    startBtn.className = "ent-primary-btn";
+    startBtn.disabled = poolLen === 0;
+    startBtn.textContent = "Начать тренировку";
+    startBtn.addEventListener("click", function () {
+      startEntSession();
+    });
+    actions.appendChild(startBtn);
+
+    if (state.progress.totalAnswered > 0 || completedCount > 0 || wrongQuestions.length > 0) {
+      var resetBtn = document.createElement("button");
+      resetBtn.type = "button";
+      resetBtn.className = "ent-danger-link" + (state.entModal.confirmReset ? " is-confirm" : "");
+      resetBtn.textContent = state.entModal.confirmReset ? "Точно сбросить?" : "Сбросить прогресс";
+      resetBtn.addEventListener("click", function () {
+        if (!state.entModal.confirmReset) {
+          state.entModal.confirmReset = true;
+          renderEntModal();
+        } else {
+          state.entModal.confirmReset = false;
+          state.entModal.mode = "all";
+          resetAllProgress();
+          renderEntModal();
+        }
+      });
+      actions.appendChild(resetBtn);
+    }
+
+    dom.entModalBody.appendChild(actions);
+  }
+
+  function renderEntPlay() {
+    var q = state.entModal.questions[state.entModal.index];
+    var total = state.entModal.questions.length;
+    if (!q) return;
+
+    var top = document.createElement("div");
+    top.className = "ent-play-top";
+
+    var meta = document.createElement("div");
+    meta.className = "ent-play-meta";
+    var leftBadges = document.createElement("div");
+    leftBadges.className = "ent-meta-badges";
+
+    var counter = document.createElement("span");
+    counter.className = "ent-counter-pill";
+    counter.textContent = "Вопрос " + (state.entModal.index + 1) + " из " + total;
+
+    var score = document.createElement("span");
+    score.className = "ent-score-pill";
+    score.textContent = "Верно: " + state.entModal.sessionCorrect;
+
+    leftBadges.appendChild(counter);
+    leftBadges.appendChild(score);
+    meta.appendChild(leftBadges);
+
+    if (state.entModal.timerSeconds > 0) {
+      var timerPill = document.createElement("span");
+      timerPill.id = "ent-timer-pill";
+      timerPill.className = "ent-timer-pill" + (state.entModal.timerRemaining <= 5 ? " is-urgent" : "");
+      timerPill.textContent = "⏱ " + state.entModal.timerRemaining + " с";
+      meta.appendChild(timerPill);
+    }
+
+    var track = document.createElement("div");
+    track.className = "ent-progress-track";
+    var fill = document.createElement("div");
+    fill.className = "ent-progress-fill";
+    var pct = ((state.entModal.index + (state.entModal.answered ? 1 : 0)) / total) * 100;
+    fill.style.width = pct.toFixed(1) + "%";
+    track.appendChild(fill);
+
+    top.appendChild(meta);
+    top.appendChild(track);
+    dom.entModalBody.appendChild(top);
+
+    var qMeta = document.createElement("div");
+    qMeta.className = "ent-question-meta";
+    qMeta.textContent = q.eraTitle + " · " + q.year + " г. — " + q.heading;
+    dom.entModalBody.appendChild(qMeta);
+
+    var qText = document.createElement("p");
+    qText.className = "ent-question-text";
+    qText.textContent = q.question;
+    dom.entModalBody.appendChild(qText);
+
+    var grid = document.createElement("div");
+    grid.className = "ent-modal-options";
+
+    q.options.forEach(function (optText, idx) {
+      var btn = document.createElement("button");
+      btn.type = "button";
+      btn.className = "quiz-option-btn";
+
+      var letter = document.createElement("span");
+      letter.className = "quiz-opt-letter";
+      letter.textContent = OPTION_LETTERS[idx] || String(idx + 1);
+      var txt = document.createElement("span");
+      txt.className = "quiz-opt-text";
+      txt.textContent = optText;
+      btn.appendChild(letter);
+      btn.appendChild(txt);
+
+      if (state.entModal.answered) {
+        btn.disabled = true;
+        if (idx === q.correctIndex) {
+          btn.classList.add("is-correct");
+        } else if (idx === state.entModal.selectedIndex && idx !== q.correctIndex) {
+          btn.classList.add("is-wrong");
+        } else {
+          btn.classList.add("is-dimmed");
+        }
+      } else {
+        btn.addEventListener("click", function () {
+          submitEntAnswer(idx, false);
+        });
+      }
+      grid.appendChild(btn);
+    });
+    dom.entModalBody.appendChild(grid);
+
+    if (state.entModal.answered) {
+      var isOk = !state.entModal.timedOut && state.entModal.selectedIndex === q.correctIndex;
+      var fb = document.createElement("div");
+      fb.className = "quiz-feedback " + (isOk ? "is-correct" : "is-wrong");
+      var fbHead = document.createElement("div");
+      fbHead.className = "quiz-feedback-head";
+      var fbTitle = document.createElement("span");
+      fbTitle.className = "quiz-feedback-title";
+      fbTitle.textContent = state.entModal.timedOut ? "Время вышло!" : (isOk ? "Верно!" : "Неверно");
+      fbHead.appendChild(fbTitle);
+
+      var fbText = document.createElement("p");
+      fbText.className = "quiz-feedback-text";
+      fbText.textContent = q.explanation || "";
+      fb.appendChild(fbHead);
+      fb.appendChild(fbText);
+      dom.entModalBody.appendChild(fb);
+    }
+
+    var actions = document.createElement("div");
+    actions.className = "ent-modal-actions";
+
+    var backBtn = document.createElement("button");
+    backBtn.type = "button";
+    backBtn.className = "ent-ghost-btn";
+    backBtn.textContent = "← К настройкам";
+    backBtn.addEventListener("click", function () {
+      clearEntTimer();
+      state.entModal.view = "setup";
+      renderEntModal();
+    });
+
+    var nextBtn = document.createElement("button");
+    nextBtn.type = "button";
+    nextBtn.className = "ent-primary-btn";
+    nextBtn.disabled = !state.entModal.answered;
+    nextBtn.textContent = state.entModal.index >= total - 1 ? "Показать итоги →" : "Следующий вопрос →";
+    nextBtn.addEventListener("click", nextEntQuestion);
+
+    actions.appendChild(backBtn);
+    actions.appendChild(nextBtn);
+    dom.entModalBody.appendChild(actions);
+  }
+
+  function renderEntResults() {
+    var total = state.entModal.questions.length || 1;
+    var ok = state.entModal.sessionCorrect;
+    var pct = Math.round((ok / total) * 100);
+    var remainingWrongs = getAvailableWrongQuestions().length;
+
+    var hero = document.createElement("div");
+    hero.className = "ent-result-hero";
+    var ring = document.createElement("div");
+    ring.className = "ent-result-ring" + (pct >= 80 ? "" : (pct >= 50 ? " is-mid" : " is-low"));
+    ring.textContent = pct + "%";
+
+    var verdict = document.createElement("div");
+    verdict.className = "ent-result-verdict";
+    if (pct === 100) verdict.textContent = "Безупречно!";
+    else if (pct >= 80) verdict.textContent = "Отличный результат!";
+    else if (pct >= 50) verdict.textContent = "Неплохо, закрепи сложные даты";
+    else verdict.textContent = "Стоит повторить материал на карте";
+
+    var sub = document.createElement("p");
+    sub.className = "ent-result-sub";
+    sub.textContent = "Верно " + ok + " из " + total + " · Общая точность: " + getAccuracyPercent() + "%";
+
+    hero.appendChild(ring);
+    hero.appendChild(verdict);
+    hero.appendChild(sub);
+    dom.entModalBody.appendChild(hero);
+
+    if (state.entModal.sessionMistakes.length > 0) {
+      var listSec = document.createElement("div");
+      listSec.className = "ent-section";
+      var label = document.createElement("span");
+      label.className = "ent-section-label";
+      label.textContent = "Разбор ошибок (" + state.entModal.sessionMistakes.length + ")";
+      listSec.appendChild(label);
+
+      var list = document.createElement("div");
+      list.className = "ent-mistakes-list";
+      state.entModal.sessionMistakes.forEach(function (m) {
+        var card = document.createElement("div");
+        card.className = "ent-mistake-item";
+
+        var head = document.createElement("div");
+        head.className = "ent-mistake-head";
+        head.textContent = m.eraTitle + " · " + m.year + " г." + (m.timedOut ? " (время вышло)" : "");
+
+        var qEl = document.createElement("div");
+        qEl.className = "ent-mistake-q";
+        qEl.textContent = m.question;
+
+        var aEl = document.createElement("div");
+        aEl.className = "ent-mistake-ans";
+        aEl.textContent = "Верный ответ: " + m.correctText;
+
+        var eEl = document.createElement("div");
+        eEl.className = "ent-mistake-exp";
+        eEl.textContent = m.explanation;
+
+        card.appendChild(head);
+        card.appendChild(qEl);
+        card.appendChild(aEl);
+        card.appendChild(eEl);
+        list.appendChild(card);
+      });
+      listSec.appendChild(list);
+      dom.entModalBody.appendChild(listSec);
+    }
+
+    var actions = document.createElement("div");
+    actions.className = "ent-modal-actions";
+
+    if (remainingWrongs > 0) {
+      var fixBtn = document.createElement("button");
+      fixBtn.type = "button";
+      fixBtn.className = "ent-primary-btn";
+      fixBtn.textContent = "Повторить ошибки (" + remainingWrongs + ")";
+      fixBtn.addEventListener("click", function () {
+        state.entModal.count = remainingWrongs;
+        startEntSession("wrong");
+      });
+      actions.appendChild(fixBtn);
+    } else {
+      var againBtn = document.createElement("button");
+      againBtn.type = "button";
+      againBtn.className = "ent-primary-btn";
+      againBtn.textContent = "Пройти ещё раз";
+      againBtn.addEventListener("click", function () {
+        state.entModal.view = "setup";
+        state.entModal.mode = "all";
+        renderEntModal();
+      });
+      actions.appendChild(againBtn);
+    }
+
+    var closeBtn = document.createElement("button");
+    closeBtn.type = "button";
+    closeBtn.className = "ent-ghost-btn";
+    closeBtn.textContent = "На карту";
+    closeBtn.addEventListener("click", closeEntModal);
+    actions.appendChild(closeBtn);
+
+    dom.entModalBody.appendChild(actions);
   }
 
   function zoomAtSvgPoint(svgX, svgY, scaleFactor, instant) {
@@ -947,9 +1931,10 @@
   function renderEpochDropdown() {
     dom.dropdownList.innerHTML = "";
     window.ENT_DATA.eras.forEach(function (era, idx) {
+      var isEntShortcut = era.id === "ent-quiz-mode";
       var btn = document.createElement("button");
       btn.type = "button";
-      btn.className = "dropdown-item" + (idx === state.eraIndex ? " is-active" : "");
+      btn.className = "dropdown-item" + (idx === state.eraIndex ? " is-active" : "") + (isEntShortcut ? " is-ent-shortcut" : "");
       btn.setAttribute("role", "menuitem");
       var info = document.createElement("div");
       info.className = "dropdown-item-info";
@@ -963,11 +1948,15 @@
       info.appendChild(sub);
       var tag = document.createElement("span");
       tag.className = "dropdown-tag";
-      tag.textContent = era.tag;
+      tag.textContent = isEntShortcut ? "Открыть" : era.tag;
       btn.appendChild(info);
       btn.appendChild(tag);
       btn.addEventListener("click", function () {
         setDropdownOpen(false);
+        if (isEntShortcut) {
+          openEntModal("setup");
+          return;
+        }
         if (!era.available || !era.keyframes || !era.keyframes.length) {
           showToast("«" + era.title + "» подключится на следующих шагах");
           return;
@@ -980,6 +1969,7 @@
           renderHeader();
           renderEpochDropdown();
           renderTimeline();
+          updateQuizStatusPill();
           selectKeyframe(state.keyframeIndex, { instantYear: true });
         }
       });
@@ -1013,6 +2003,9 @@
 
       var marker = document.createElement("span");
       marker.className = "dot-marker";
+      marker.innerHTML =
+        "<svg class=\"dot-check\" viewBox=\"0 0 12 12\" fill=\"none\" stroke=\"currentColor\" stroke-width=\"2.4\" stroke-linecap=\"round\" stroke-linejoin=\"round\" aria-hidden=\"true\">" +
+        "<polyline points=\"2.5 6.3 5 8.8 9.6 3.4\"></polyline></svg>";
       var yearLabel = document.createElement("span");
       yearLabel.className = "dot-year-label";
       yearLabel.textContent = String(kf.year);
@@ -1029,6 +2022,7 @@
       });
       dom.timelineDots.appendChild(btn);
     });
+    updateTimelineCompletionMarks();
   }
 
   function animateYearCounter(targetYear, instant) {
@@ -1060,11 +2054,13 @@
     state.yearAnimFrame = window.requestAnimationFrame(step);
   }
 
-  function renderInfoCard(kf, instant) {
+  function renderInfoCard(kf, instant, kfIdx) {
+    var era = getCurrentEra();
     if (instant) {
       dom.cardBadge.textContent = kf.badge;
       dom.cardTitle.textContent = kf.heading;
       dom.cardText.textContent = kf.text;
+      renderCardQuiz(kf, era.id, true, kfIdx);
       return;
     }
     dom.infoCard.classList.add("is-updating");
@@ -1072,6 +2068,7 @@
       dom.cardBadge.textContent = kf.badge;
       dom.cardTitle.textContent = kf.heading;
       dom.cardText.textContent = kf.text;
+      renderCardQuiz(kf, era.id, true, kfIdx);
       dom.infoCard.classList.remove("is-updating");
     }, 110);
   }
@@ -1105,7 +2102,7 @@
     dom.nextYearBtn.disabled = clamped === keyframes.length - 1;
 
     animateYearCounter(kf.year, Boolean(opts.instantYear));
-    renderInfoCard(kf, Boolean(opts.instantYear));
+    renderInfoCard(kf, Boolean(opts.instantYear), clamped);
     morphTerritoriesToKeyframe(kf, Boolean(opts.instantYear));
     updateMarkersForKeyframe(kf);
     animateCameraTo(kf.camera || era.cameraDefault || DEFAULT_CAMERA, Boolean(opts.instantYear));
@@ -1146,6 +2143,15 @@
         setDropdownOpen(false);
       }
     });
+    dom.entQuizBtn.addEventListener("click", function () {
+      openEntModal("setup");
+    });
+    dom.entModalCloseBtn.addEventListener("click", closeEntModal);
+    dom.entModal.addEventListener("click", function (event) {
+      if (event.target === dom.entModal) {
+        closeEntModal();
+      }
+    });
     dom.soundBtn.addEventListener("click", function () {
       state.soundEnabled = !state.soundEnabled;
       saveSoundPreference();
@@ -1170,12 +2176,29 @@
     });
     document.addEventListener("keydown", function (event) {
       if (event.key === "Escape") {
+        if (state.entModal.isOpen) {
+          closeEntModal();
+          return;
+        }
         if (state.dropdownOpen) setDropdownOpen(false);
         closeMarkerPopover();
         return;
       }
       var tag = event.target && event.target.tagName;
       if (tag === "INPUT" || tag === "TEXTAREA" || tag === "SELECT") return;
+      if (state.entModal.isOpen) {
+        if (state.entModal.view === "play") {
+          var q = state.entModal.questions[state.entModal.index];
+          if (!state.entModal.answered && q && ["1", "2", "3", "4"].indexOf(event.key) !== -1) {
+            var opt = parseInt(event.key, 10) - 1;
+            if (opt < q.options.length) submitEntAnswer(opt, false);
+          } else if (state.entModal.answered && event.key === "Enter") {
+            event.preventDefault();
+            nextEntQuestion();
+          }
+        }
+        return;
+      }
       if (event.key === "ArrowLeft") {
         stopAutoplay();
         selectKeyframe(state.keyframeIndex - 1);
@@ -1220,13 +2243,21 @@
       epochMenuBtn: document.getElementById("epoch-menu-btn"),
       dropdown: document.getElementById("epoch-dropdown"),
       dropdownList: document.getElementById("epoch-dropdown-list"),
+      entQuizBtn: document.getElementById("ent-quiz-btn"),
+      entMistakesBadge: document.getElementById("ent-mistakes-badge"),
+      entModal: document.getElementById("ent-modal"),
+      entModalCloseBtn: document.getElementById("ent-modal-close-btn"),
+      entModalBody: document.getElementById("ent-modal-body"),
       soundBtn: document.getElementById("sound-toggle-btn"),
       infoCard: document.getElementById("info-card"),
       infoCardHeader: document.getElementById("info-card-header"),
+      infoCardBody: document.getElementById("info-card-body"),
       sheetToggleBtn: document.getElementById("sheet-toggle-btn"),
       cardBadge: document.getElementById("card-badge"),
       cardTitle: document.getElementById("card-title"),
       cardText: document.getElementById("card-text"),
+      quizStatusPill: document.getElementById("quiz-status-pill"),
+      quizSlot: document.getElementById("quiz-slot"),
       currentYear: document.getElementById("current-year"),
       prevYearBtn: document.getElementById("prev-year-btn"),
       nextYearBtn: document.getElementById("next-year-btn"),
@@ -1246,6 +2277,7 @@
 
     var activeEra = getCurrentEra();
     state.keyframeIndex = activeEra.defaultKeyframeIndex || 0;
+    loadProgress();
     initBackgroundSource();
     buildMapLayers();
     loadSoundPreference();
@@ -1253,6 +2285,8 @@
     renderHeader();
     renderEpochDropdown();
     renderTimeline();
+    updateEntBadge();
+    updateQuizStatusPill();
     setSheetExpanded(false);
     selectKeyframe(state.keyframeIndex, { instantYear: true });
     bindEvents();
