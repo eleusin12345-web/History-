@@ -1119,6 +1119,7 @@
 
     var interpYear = Math.round(lerp(kfA.year, kfB.year, localT));
     state.displayedYear = interpYear;
+    state.currentProgress = clampedRatio;
     dom.currentYear.textContent = String(interpYear);
 
     var percent = clampedRatio * 100;
@@ -1133,7 +1134,29 @@
       state.lastTickedIdx = nearestIdx;
       playYearTick(scrubDir);
     }
+
     var buttons = dom.timelineDots.querySelectorAll(".timeline-dot-btn");
+    buttons.forEach(function (btn, idx) {
+      var isActive = idx === nearestIdx;
+      var isPassed = idx < nearestIdx;
+      btn.classList.toggle("is-active", isActive);
+      btn.classList.toggle("is-passed", isPassed);
+      btn.setAttribute("aria-selected", String(isActive));
+    });
+
+    if (dom.prevYearBtn) dom.prevYearBtn.disabled = nearestIdx === 0;
+    if (dom.nextYearBtn) dom.nextYearBtn.disabled = nearestIdx === maxIdx;
+
+    var activeKf = keyframes[nearestIdx];
+    if (activeKf) {
+      dom.cardBadge.textContent = activeKf.badge;
+      dom.cardTitle.textContent = activeKf.heading;
+      dom.cardText.textContent = activeKf.text;
+      renderCardQuiz(activeKf, era.id, false, nearestIdx);
+      updateMarkersForKeyframe(activeKf);
+    }
+  }
+
   // Единая обработка ответа в карточке справа (для клика и горячих клавиш 1–4)
   function answerCardQuizOption(kf, eraId, kfIdx, optIdx) {
     if (!kf || !kf.quiz || !Array.isArray(kf.quiz.options)) return;
@@ -2394,11 +2417,69 @@
         showToast("Звук выключен");
       }
     });
+
+    if (dom.prevYearBtn) {
+      dom.prevYearBtn.addEventListener("click", function () {
+        stopAutoplay();
+        selectKeyframe(state.keyframeIndex - 1);
+      });
+    }
+    if (dom.nextYearBtn) {
+      dom.nextYearBtn.addEventListener("click", function () {
+        stopAutoplay();
+        selectKeyframe(state.keyframeIndex + 1);
+      });
+    }
+    if (dom.playBtn) {
+      dom.playBtn.addEventListener("click", function () {
+        toggleAutoplay();
+      });
+    }
+    if (dom.popoverCloseBtn) {
+      dom.popoverCloseBtn.addEventListener("click", function (event) {
+        event.stopPropagation();
+        closeMarkerPopover();
+      });
+    }
+    if (dom.sheetToggleBtn) {
+      dom.sheetToggleBtn.addEventListener("click", function () {
+        if (isMobileViewport()) {
+          setSheetExpanded(!state.sheetExpanded);
+        }
+      });
+    }
+    if (dom.infoCardHeader) {
+      dom.infoCardHeader.addEventListener("click", function () {
+        if (isMobileViewport()) {
+          setSheetExpanded(!state.sheetExpanded);
+        }
+      });
+    }
+
+    window.addEventListener("resize", function () {
+      positionMarkerPopover();
+      if (!isMobileViewport() && state.sheetExpanded) {
+        setSheetExpanded(false);
+      }
+    });
+
+    document.addEventListener("keydown", function (event) {
       var tag = event.target && event.target.tagName;
       if (tag === "INPUT" || tag === "TEXTAREA" || tag === "SELECT" || (event.target && event.target.isContentEditable)) return;
       if (event.ctrlKey || event.metaKey || event.altKey) return;
 
       var key = event.key;
+      if (key === "Escape") {
+        if (state.entModal.isOpen) {
+          closeEntModal();
+        } else if (state.dropdownOpen) {
+          setDropdownOpen(false);
+        } else if (state.selectedMarker) {
+          closeMarkerPopover();
+        }
+        return;
+      }
+
       if (state.entModal.isOpen) {
         if (state.entModal.view === "play") {
           var q = state.entModal.questions[state.entModal.index];
