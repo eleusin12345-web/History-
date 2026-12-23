@@ -1,8 +1,14 @@
 (function () {
   "use strict";
 
-  // Впиши сюда './map-bg.jpg', чтобы переключить процедурный SVG-рельеф на картинку
-  var BG_IMAGE_URL = "";
+  // Путь к фоновой рельефной карте в корне репозитория (если файл не найден, включится SVG-рельеф)
+  var BG_IMAGE_URL = "./map-bg.jpg";
+
+  // Временный режим калибровки координат:
+  // true  — сетка 100x100/50x50 и окошко координат включены сразу; любой клик по карте пишет (x, y)
+  // false — сетка скрыта, но можно временно зажать Shift (или Alt) и кликнуть по карте, либо нажать клавишу D
+  var DEBUG_GRID = true;
+
   var SVG_NS = "http://www.w3.org/2000/svg";
   var STORAGE_SOUND_KEY = "ent_atlas_sound_enabled";
   var STORAGE_PROGRESS_KEY = "ent_atlas_progress_v1";
@@ -49,6 +55,17 @@
     noiseBuffer: null,
     lastWhooshAt: 0,
     lastTickedIdx: -1,
+    debugCalib: {
+      panelVisible: DEBUG_GRID,
+      showGrid: DEBUG_GRID,
+      captureClicks: DEBUG_GRID,
+      showWater: true,
+      territoryOpacityMode: 0, // 0 = 100%, 1 = 35%, 2 = 0%
+      points: [],
+      lastPoint: null,
+      hoverPoint: null,
+      modifierHeld: false
+    },
     entModal: {
       isOpen: false,
       view: "setup",
@@ -634,6 +651,390 @@
     return (index / (total - 1)) * 100;
   }
 
+  // ===== ВРЕМЕННЫЙ РЕЖИМ КАЛИБРОВКИ КООРДИНАТ (DEBUG_GRID) =====
+
+  function injectDebugStyles() {
+    if (document.getElementById("debug-calib-styles")) return;
+    var style = document.createElement("style");
+    style.id = "debug-calib-styles";
+    style.textContent =
+      ".history-map.is-calib-mode { cursor: crosshair; }" +
+      ".history-map.is-calib-mode.is-dragging { cursor: grabbing; }" +
+      ".debug-calib-panel {" +
+      "  position: fixed; top: calc(max(18px, env(safe-area-inset-top)) + 64px);" +
+      "  left: max(18px, env(safe-area-inset-left)); z-index: 48;" +
+      "  width: 282px; max-width: calc(100vw - 36px);" +
+      "  padding: 11px 12px 12px; border-radius: 14px;" +
+      "  background: rgba(6, 15, 29, 0.92);" +
+      "  border: 1px solid rgba(56, 189, 248, 0.55);" +
+      "  backdrop-filter: blur(18px); -webkit-backdrop-filter: blur(18px);" +
+      "  box-shadow: 0 14px 36px rgba(0, 0, 0, 0.6);" +
+      "  color: #f8fafc; font-size: 12px; line-height: 1.4;" +
+      "  display: flex; flex-direction: column; gap: 8px;" +
+      "}" +
+      ".debug-calib-panel[hidden] { display: none; }" +
+      ".debug-calib-head { display: flex; align-items: center; justify-content: space-between; gap: 8px; }" +
+      ".debug-calib-title { font-size: 11px; font-weight: 800; letter-spacing: 0.06em; text-transform: uppercase; color: #38bdf8; }" +
+      ".debug-calib-close { width: 22px; height: 22px; border-radius: 50%; background: rgba(148,197,255,0.12); color: #cbd5e1; font-size: 15px; line-height: 1; display: inline-flex; align-items: center; justify-content: center; }" +
+      ".debug-calib-close:hover { background: rgba(239,68,68,0.28); color: #fff; }" +
+      ".debug-calib-readout { font-family: ui-monospace, SFMono-Regular, Menlo, monospace; font-size: 11.5px; background: rgba(2,8,20,0.7); border: 1px solid rgba(148,197,255,0.18); border-radius: 9px; padding: 7px 9px; color: #e2e8f0; display: flex; flex-direction: column; gap: 3px; }" +
+      ".debug-calib-highlight { color: #ffb35c; font-weight: 700; }" +
+      ".debug-calib-buffer { font-family: ui-monospace, SFMono-Regular, Menlo, monospace; font-size: 10.5px; line-height: 1.35; max-height: 76px; overflow-y: auto; word-break: break-word; background: rgba(2,8,20,0.78); border: 1px solid rgba(255,179,92,0.28); border-radius: 9px; padding: 6px 8px; color: #5eead4; user-select: text; -webkit-user-select: text; }" +
+      ".debug-calib-buffer[hidden] { display: none; }" +
+      ".debug-calib-btns { display: flex; flex-wrap: wrap; gap: 5px; }" +
+      ".debug-calib-btn { padding: 5px 8px; border-radius: 8px; font-size: 11px; font-weight: 600; background: rgba(148,197,255,0.12); border: 1px solid rgba(148,197,255,0.24); color: #e2e8f0; transition: background 150ms ease, border-color 150ms ease; }" +
+      ".debug-calib-btn:hover { background: rgba(148,197,255,0.22); }" +
+      ".debug-calib-btn.is-on { background: rgba(56,189,248,0.22); border-color: #38bdf8; color: #e0f2fe; }" +
+      ".debug-calib-btn.is-accent { background: rgba(255,138,43,0.22); border-color: rgba(255,179,92,0.6); color: #fff7ed; }" +
+      ".debug-calib-hint { font-size: 10px; color: #8fa3bf; }" +
+      ".debug-grid-text { font-family: ui-monospace, SFMono-Regular, Menlo, monospace; font-size: 10px; font-weight: 700; fill: #38bdf8; paint-order: stroke; stroke: rgba(2,8,20,0.9); stroke-width: 2.5px; }" +
+      ".debug-grid-pin-text { font-family: ui-monospace, SFMono-Regular, Menlo, monospace; font-size: 10px; font-weight: 800; fill: #fff7ed; paint-order: stroke; stroke: rgba(2,8,20,0.95); stroke-width: 3px; }" +
+      "@media (max-width: 767px) {" +
+      "  .debug-calib-panel { top: calc(max(12px, env(safe-area-inset-top)) + 54px); left: max(12px, env(safe-area-inset-left)); width: min(246px, calc(100vw - 68px)); padding: 9px 10px; gap: 6px; }" +
+      "  .debug-calib-hint { display: none; }" +
+      "}";
+    document.head.appendChild(style);
+  }
+
+  function buildDebugGridLayer() {
+    if (!dom.svg || document.getElementById("layer-debug-grid")) return;
+    var layer = createSvgEl("g", {
+      id: "layer-debug-grid",
+      "pointer-events": "none"
+    });
+
+    var gridGroup = createSvgEl("g", { id: "debug-grid-lines" });
+    var x, y;
+    // Тонкая вспомогательная сетка каждые 50 px
+    for (x = 50; x < WORLD_W; x += 100) {
+      gridGroup.appendChild(createSvgEl("line", {
+        x1: x, y1: 0, x2: x, y2: WORLD_H,
+        stroke: "rgba(56, 189, 248, 0.22)", "stroke-width": 0.7, "stroke-dasharray": "4 6"
+      }));
+    }
+    for (y = 50; y < WORLD_H; y += 100) {
+      gridGroup.appendChild(createSvgEl("line", {
+        x1: 0, y1: y, x2: WORLD_W, y2: y,
+        stroke: "rgba(56, 189, 248, 0.22)", "stroke-width": 0.7, "stroke-dasharray": "4 6"
+      }));
+    }
+    // Основная сетка каждые 100 px с подписями осей
+    for (x = 0; x <= WORLD_W; x += 100) {
+      gridGroup.appendChild(createSvgEl("line", {
+        x1: x, y1: 0, x2: x, y2: WORLD_H,
+        stroke: "rgba(56, 189, 248, 0.48)", "stroke-width": 1
+      }));
+      if (x > 0 && x < WORLD_W) {
+        var txTop = createSvgEl("text", { x: x, y: 14, "text-anchor": "middle", class: "debug-grid-text" });
+        txTop.textContent = String(x);
+        var txBot = createSvgEl("text", { x: x, y: WORLD_H - 6, "text-anchor": "middle", class: "debug-grid-text" });
+        txBot.textContent = String(x);
+        gridGroup.appendChild(txTop);
+        gridGroup.appendChild(txBot);
+      }
+    }
+    for (y = 0; y <= WORLD_H; y += 100) {
+      gridGroup.appendChild(createSvgEl("line", {
+        x1: 0, y1: y, x2: WORLD_W, y2: y,
+        stroke: "rgba(56, 189, 248, 0.48)", "stroke-width": 1
+      }));
+      if (y > 0 && y < WORLD_H) {
+        var tyLeft = createSvgEl("text", { x: 6, y: y - 4, "text-anchor": "start", class: "debug-grid-text" });
+        tyLeft.textContent = String(y);
+        var tyRight = createSvgEl("text", { x: WORLD_W - 6, y: y - 4, "text-anchor": "end", class: "debug-grid-text" });
+        tyRight.textContent = String(y);
+        gridGroup.appendChild(tyLeft);
+        gridGroup.appendChild(tyRight);
+      }
+    }
+    // Яркая рамка 1200x700 для точного совпадения границ картинки
+    gridGroup.appendChild(createSvgEl("rect", {
+      x: 0, y: 0, width: WORLD_W, height: WORLD_H,
+      fill: "none", stroke: "#ff8a2b", "stroke-width": 2.4, "stroke-dasharray": "10 6"
+    }));
+    // Подписи на пересечениях каждые 200 px
+    for (x = 200; x < WORLD_W; x += 200) {
+      for (y = 200; y < WORLD_H; y += 200) {
+        var cross = createSvgEl("text", {
+          x: x + 4, y: y - 4, "text-anchor": "start", class: "debug-grid-text", opacity: 0.72
+        });
+        cross.textContent = x + "," + y;
+        gridGroup.appendChild(cross);
+      }
+    }
+
+    var pointsGroup = createSvgEl("g", { id: "debug-calib-points" });
+    layer.appendChild(gridGroup);
+    layer.appendChild(pointsGroup);
+    dom.svg.appendChild(layer);
+
+    dom.debugLayer = layer;
+    dom.debugGridLines = gridGroup;
+    dom.debugPointsLayer = pointsGroup;
+  }
+
+  function buildDebugPanel() {
+    var shell = document.getElementById("app-shell");
+    if (!shell || document.getElementById("debug-calib-panel")) return;
+    var panel = document.createElement("div");
+    panel.id = "debug-calib-panel";
+    panel.className = "debug-calib-panel";
+    panel.innerHTML =
+      "<div class=\"debug-calib-head\">" +
+      "  <span class=\"debug-calib-title\">Калибровка 1200×700</span>" +
+      "  <button type=\"button\" class=\"debug-calib-close\" id=\"dbg-close-btn\" title=\"Скрыть панель (клавиша D)\">&times;</button>" +
+      "</div>" +
+      "<div class=\"debug-calib-readout\">" +
+      "  <span id=\"dbg-hover-coords\">Курсор: x=—, y=—</span>" +
+      "  <span id=\"dbg-last-coords\" class=\"debug-calib-highlight\">Клик: —</span>" +
+      "</div>" +
+      "<div class=\"debug-calib-buffer\" id=\"dbg-buffer\" hidden></div>" +
+      "<div class=\"debug-calib-btns\">" +
+      "  <button type=\"button\" class=\"debug-calib-btn\" id=\"dbg-capture-btn\" title=\"Перехватывать обычные клики\">Пипетка</button>" +
+      "  <button type=\"button\" class=\"debug-calib-btn\" id=\"dbg-grid-btn\" title=\"Показать/скрыть сетку\">Сетка</button>" +
+      "  <button type=\"button\" class=\"debug-calib-btn\" id=\"dbg-opacity-btn\" title=\"Прозрачность полигонов\">Заливка: 100%</button>" +
+      "  <button type=\"button\" class=\"debug-calib-btn\" id=\"dbg-water-btn\" title=\"Показать/скрыть SVG-воду\">Вода: вкл</button>" +
+      "  <button type=\"button\" class=\"debug-calib-btn is-accent\" id=\"dbg-copy-btn\" title=\"Скопировать последнюю точку или массив\">Копировать</button>" +
+      "  <button type=\"button\" class=\"debug-calib-btn\" id=\"dbg-clear-btn\" title=\"Очистить метки\">Очистить</button>" +
+      "</div>" +
+      "<span class=\"debug-calib-hint\">Shift/Alt + клик работает всегда · D — показать/скрыть</span>";
+    shell.appendChild(panel);
+
+    dom.debugPanel = panel;
+    dom.dbgHover = document.getElementById("dbg-hover-coords");
+    dom.dbgLast = document.getElementById("dbg-last-coords");
+    dom.dbgBuffer = document.getElementById("dbg-buffer");
+    dom.dbgCaptureBtn = document.getElementById("dbg-capture-btn");
+    dom.dbgGridBtn = document.getElementById("dbg-grid-btn");
+    dom.dbgOpacityBtn = document.getElementById("dbg-opacity-btn");
+    dom.dbgWaterBtn = document.getElementById("dbg-water-btn");
+    dom.dbgCopyBtn = document.getElementById("dbg-copy-btn");
+    dom.dbgClearBtn = document.getElementById("dbg-clear-btn");
+    dom.dbgCloseBtn = document.getElementById("dbg-close-btn");
+
+    dom.dbgCaptureBtn.addEventListener("click", function () {
+      state.debugCalib.captureClicks = !state.debugCalib.captureClicks;
+      syncDebugUI();
+    });
+    dom.dbgGridBtn.addEventListener("click", function () {
+      state.debugCalib.showGrid = !state.debugCalib.showGrid;
+      syncDebugUI();
+    });
+    dom.dbgOpacityBtn.addEventListener("click", function () {
+      state.debugCalib.territoryOpacityMode = (state.debugCalib.territoryOpacityMode + 1) % 3;
+      syncDebugUI();
+    });
+    dom.dbgWaterBtn.addEventListener("click", function () {
+      state.debugCalib.showWater = !state.debugCalib.showWater;
+      syncDebugUI();
+    });
+    dom.dbgCopyBtn.addEventListener("click", copyDebugCoords);
+    dom.dbgClearBtn.addEventListener("click", function () {
+      state.debugCalib.points = [];
+      state.debugCalib.lastPoint = null;
+      renderDebugPoints();
+      syncDebugUI();
+    });
+    dom.dbgCloseBtn.addEventListener("click", function () {
+      state.debugCalib.panelVisible = false;
+      state.debugCalib.showGrid = false;
+      state.debugCalib.captureClicks = false;
+      syncDebugUI();
+    });
+  }
+
+  function isCalibrationClick(event) {
+    return Boolean(
+      state.debugCalib.captureClicks ||
+      (event && (event.shiftKey || event.altKey)) ||
+      state.debugCalib.modifierHeld
+    );
+  }
+
+  function syncDebugUI() {
+    var d = state.debugCalib;
+    if (dom.debugPanel) {
+      dom.debugPanel.hidden = !d.panelVisible;
+    }
+    if (dom.debugGridLines) {
+      dom.debugGridLines.style.display = d.showGrid ? "" : "none";
+    }
+    if (dom.svg) {
+      dom.svg.classList.toggle("is-calib-mode", d.captureClicks || d.modifierHeld);
+    }
+    if (dom.territoryLayer) {
+      var opacities = ["", "0.35", "0"];
+      dom.territoryLayer.style.opacity = opacities[d.territoryOpacityMode] || "";
+    }
+    if (dom.waterLayer) {
+      dom.waterLayer.style.display = d.showWater ? "" : "none";
+    }
+    if (dom.dbgCaptureBtn) {
+      dom.dbgCaptureBtn.classList.toggle("is-on", d.captureClicks);
+    }
+    if (dom.dbgGridBtn) {
+      dom.dbgGridBtn.classList.toggle("is-on", d.showGrid);
+    }
+    if (dom.dbgOpacityBtn) {
+      var labels = ["100%", "35%", "0%"];
+      dom.dbgOpacityBtn.textContent = "Заливка: " + labels[d.territoryOpacityMode];
+      dom.dbgOpacityBtn.classList.toggle("is-on", d.territoryOpacityMode !== 0);
+    }
+    if (dom.dbgWaterBtn) {
+      dom.dbgWaterBtn.textContent = d.showWater ? "Вода: вкл" : "Вода: выкл";
+      dom.dbgWaterBtn.classList.toggle("is-on", !d.showWater);
+    }
+    if (dom.dbgLast) {
+      if (d.lastPoint) {
+        dom.dbgLast.textContent = "Клик: [" + d.lastPoint[0] + ", " + d.lastPoint[1] + "]";
+      } else {
+        dom.dbgLast.textContent = "Клик: —";
+      }
+    }
+    if (dom.dbgBuffer) {
+      if (d.points.length > 0) {
+        dom.dbgBuffer.hidden = false;
+        dom.dbgBuffer.textContent = formatDebugPointsArray();
+      } else {
+        dom.dbgBuffer.hidden = true;
+        dom.dbgBuffer.textContent = "";
+      }
+    }
+  }
+
+  function formatDebugPointsArray() {
+    return "[" + state.debugCalib.points.map(function (p) {
+      return "[" + p[0] + ", " + p[1] + "]";
+    }).join(", ") + "]";
+  }
+
+  function renderDebugPoints() {
+    if (!dom.debugPointsLayer) return;
+    dom.debugPointsLayer.innerHTML = "";
+    var pts = state.debugCalib.points;
+    if (!pts.length) return;
+
+    if (pts.length >= 2) {
+      dom.debugPointsLayer.appendChild(createSvgEl("polyline", {
+        points: pts.map(function (p) { return p[0] + "," + p[1]; }).join(" "),
+        fill: pts.length >= 3 ? "rgba(255, 138, 43, 0.14)" : "none",
+        stroke: "#ffb35c",
+        "stroke-width": 1.6,
+        "stroke-dasharray": "5 4"
+      }));
+    }
+
+    pts.forEach(function (p, i) {
+      dom.debugPointsLayer.appendChild(createSvgEl("circle", {
+        cx: p[0], cy: p[1], r: 4,
+        fill: "#ff8a2b", stroke: "#fff7ed", "stroke-width": 1.4
+      }));
+      var txt = createSvgEl("text", {
+        x: p[0] + 6, y: p[1] - 6, class: "debug-grid-pin-text"
+      });
+      txt.textContent = (i + 1) + ": " + p[0] + "," + p[1];
+      dom.debugPointsLayer.appendChild(txt);
+    });
+  }
+
+  function recordDebugPoint(clientX, clientY) {
+    var pt = clientToSvgPoint(clientX, clientY);
+    var rx = Math.round(pt.x);
+    var ry = Math.round(pt.y);
+    var pair = [rx, ry];
+    state.debugCalib.lastPoint = pair;
+    state.debugCalib.points.push(pair);
+    if (!state.debugCalib.panelVisible) {
+      state.debugCalib.panelVisible = true;
+    }
+    renderDebugPoints();
+    syncDebugUI();
+
+    console.log(
+      "[CALIB #" + state.debugCalib.points.length + "] [" + rx + ", " + ry + "]  |  x: " + rx + ", y: " + ry
+    );
+    if (state.debugCalib.points.length > 1) {
+      console.log("[CALIB POLYGON]", formatDebugPointsArray());
+    }
+  }
+
+  function copyDebugCoords() {
+    var d = state.debugCalib;
+    if (!d.lastPoint && !d.points.length) {
+      showToast("Сначала кликни по карте");
+      return;
+    }
+    var text = d.points.length > 1
+      ? formatDebugPointsArray()
+      : "[" + d.lastPoint[0] + ", " + d.lastPoint[1] + "]";
+    if (navigator.clipboard && typeof navigator.clipboard.writeText === "function") {
+      navigator.clipboard.writeText(text).then(function () {
+        showToast(d.points.length > 1 ? "Полигон скопирован (" + d.points.length + " т.)" : "Скопировано: " + text);
+      }).catch(function () {
+        fallbackCopyText(text);
+      });
+    } else {
+      fallbackCopyText(text);
+    }
+  }
+
+  function fallbackCopyText(text) {
+    try {
+      var ta = document.createElement("textarea");
+      ta.value = text;
+      ta.style.position = "fixed";
+      ta.style.opacity = "0";
+      document.body.appendChild(ta);
+      ta.select();
+      document.execCommand("copy");
+      document.body.removeChild(ta);
+      showToast("Скопировано в буфер");
+    } catch (err) {
+      showToast("Не удалось скопировать — возьми из консоли");
+    }
+  }
+
+  function initDebugCalibration() {
+    injectDebugStyles();
+    buildDebugGridLayer();
+    buildDebugPanel();
+    syncDebugUI();
+
+    dom.svg.addEventListener("pointermove", function (event) {
+      if (!state.debugCalib.panelVisible && !state.debugCalib.modifierHeld) return;
+      var pt = clientToSvgPoint(event.clientX, event.clientY);
+      var rx = Math.round(pt.x);
+      var ry = Math.round(pt.y);
+      state.debugCalib.hoverPoint = [rx, ry];
+      if (dom.dbgHover) {
+        dom.dbgHover.textContent = "Курсор: x=" + rx + ", y=" + ry;
+      }
+    });
+
+    dom.svg.addEventListener("pointerleave", function () {
+      if (dom.dbgHover) dom.dbgHover.textContent = "Курсор: x=—, y=—";
+    });
+
+    document.addEventListener("keydown", function (event) {
+      if (event.key === "Shift" || event.key === "Alt") {
+        state.debugCalib.modifierHeld = true;
+        if (dom.svg) dom.svg.classList.add("is-calib-mode");
+      }
+    });
+    document.addEventListener("keyup", function (event) {
+      if (event.key === "Shift" || event.key === "Alt") {
+        state.debugCalib.modifierHeld = Boolean(event.shiftKey || event.altKey);
+        if (dom.svg) dom.svg.classList.toggle("is-calib-mode", state.debugCalib.captureClicks || state.debugCalib.modifierHeld);
+      }
+    });
+    window.addEventListener("blur", function () {
+      state.debugCalib.modifierHeld = false;
+      if (dom.svg) dom.svg.classList.toggle("is-calib-mode", state.debugCalib.captureClicks);
+    });
+  }
+
+  // ===== КОНЕЦ БЛОКА КАЛИБРОВКИ =====
+
   function ensureDynamicControls() {
     var yearRow = document.querySelector(".timeline-year-row");
     if (yearRow && !document.getElementById("play-toggle-btn")) {
@@ -691,17 +1092,23 @@
     if (BG_IMAGE_URL && BG_IMAGE_URL.trim() !== "") {
       dom.customBgImage.addEventListener("error", function () {
         dom.customBgImage.setAttribute("hidden", "hidden");
+        dom.customBgImage.style.display = "none";
         dom.proceduralRelief.removeAttribute("hidden");
-        showToast("Файл фоновой карты не найден, включён SVG-рельеф");
+        dom.proceduralRelief.style.display = "";
+        showToast("Файл map-bg.jpg не найден, включён SVG-рельеф");
       }, { once: true });
       dom.customBgImage.addEventListener("load", function () {
         dom.customBgImage.removeAttribute("hidden");
+        dom.customBgImage.style.display = "";
         dom.proceduralRelief.setAttribute("hidden", "hidden");
+        dom.proceduralRelief.style.display = "none";
       }, { once: true });
       dom.customBgImage.setAttribute("href", BG_IMAGE_URL.trim());
     } else {
       dom.customBgImage.setAttribute("hidden", "hidden");
+      dom.customBgImage.style.display = "none";
       dom.proceduralRelief.removeAttribute("hidden");
+      dom.proceduralRelief.style.display = "";
     }
   }
 
@@ -873,6 +1280,13 @@
 
     var entry = { root: g, pulse: pulse, label: label, data: m };
     g.addEventListener("click", function (event) {
+      if (isCalibrationClick(event)) {
+        if (!state.dragMoved) {
+          event.stopPropagation();
+          recordDebugPoint(event.clientX, event.clientY);
+        }
+        return;
+      }
       event.stopPropagation();
       if (state.dragMoved) return;
       openMarkerPopover(entry.data);
@@ -2134,10 +2548,13 @@
     dom.svg.addEventListener("pointerup", releasePointer);
     dom.svg.addEventListener("pointercancel", releasePointer);
 
-    dom.svg.addEventListener("click", function () {
-      if (!state.dragMoved) {
-        closeMarkerPopover();
+    dom.svg.addEventListener("click", function (event) {
+      if (state.dragMoved) return;
+      if (isCalibrationClick(event)) {
+        recordDebugPoint(event.clientX, event.clientY);
+        return;
       }
+      closeMarkerPopover();
     });
 
     dom.svg.addEventListener("wheel", function (event) {
@@ -2497,6 +2914,16 @@
         return;
       }
 
+      // Клавиша D — быстро показать/скрыть панель и сетку калибровки (рус. «В»)
+      if (key === "d" || key === "D" || key === "в" || key === "В") {
+        var nextShow = !state.debugCalib.panelVisible;
+        state.debugCalib.panelVisible = nextShow;
+        state.debugCalib.showGrid = nextShow;
+        state.debugCalib.captureClicks = nextShow;
+        syncDebugUI();
+        return;
+      }
+
       // Клавиши 1–4 выбирают ответ в мини-тесте справа
       if (["1", "2", "3", "4"].indexOf(key) !== -1) {
         var curEra = getCurrentEra();
@@ -2562,6 +2989,7 @@
       proceduralRelief: document.getElementById("procedural-relief"),
       customBgImage: document.getElementById("custom-bg-image"),
       territoryLayer: document.getElementById("layer-territories"),
+      waterLayer: document.getElementById("layer-water"),
       labelLayer: document.getElementById("layer-territory-labels"),
       markerLayer: document.getElementById("layer-markers"),
       zoomInBtn: document.getElementById("zoom-in-btn"),
@@ -2619,6 +3047,7 @@
     setSheetExpanded(false);
     selectKeyframe(state.keyframeIndex, { instantYear: true });
     bindEvents();
+    initDebugCalibration();
   }
 
   if (document.readyState === "loading") {
