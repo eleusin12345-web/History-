@@ -7,7 +7,7 @@
   <link rel="preconnect" href="https://fonts.googleapis.com" />
   <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin />
   <link href="https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600;700;800&display=swap" rel="stylesheet" />
-  <link rel="stylesheet" href="style.css?v=2" />
+  <link rel="stylesheet" href="style.css?v=3" />
 </head>
 <body>
   <div class="app-shell" id="app-shell">
@@ -187,6 +187,15 @@
             <div class="dropdown-list" id="epoch-dropdown-list"></div>
           </div>
         </div>
+        <button type="button" class="hud-btn hud-btn-accent" id="ent-quiz-btn" aria-haspopup="dialog" aria-controls="ent-modal" title="Открыть тренировку ЕНТ">
+          <svg class="btn-icon" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+            <path d="M9 11l3 3L22 4" />
+            <path d="M21 12v7a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2V5a2 2 0 0 1 2-2h11" />
+          </svg>
+          <span class="hud-btn-label-ent-desktop">Тренировка ЕНТ</span>
+          <span class="hud-btn-label-ent-mobile">ЕНТ</span>
+          <span class="ent-btn-badge" id="ent-mistakes-badge" hidden>0</span>
+        </button>
         <button type="button" class="hud-btn hud-btn-icon-only" id="sound-toggle-btn" aria-pressed="true" aria-label="Выключить звук" title="Звуковые эффекты">
           <svg class="btn-icon icon-sound-on" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
             <polygon points="11 5 6 9 2 9 2 15 6 15 11 19 11 5" />
@@ -222,11 +231,9 @@
         <section class="quiz-container" id="quiz-container" aria-label="Блок мини-теста">
           <div class="quiz-header">
             <span class="quiz-label">Проверь себя</span>
-            <span class="quiz-status-pill">Скоро</span>
+            <span class="quiz-status-pill" id="quiz-status-pill">0 / 9</span>
           </div>
-          <div class="quiz-slot" id="quiz-slot">
-            <p class="quiz-placeholder-text">Здесь появится мини-тест ЕНТ по выбранному году (подключится на шаге 5).</p>
-          </div>
+          <div class="quiz-slot" id="quiz-slot"></div>
         </section>
       </div>
     </aside>
@@ -237,7 +244,7 @@
             <polyline points="15 18 9 12 15 6" />
           </svg>
         </button>
-        <div class="current-year-display" id="current-year" aria-live="polite">1728</div>
+        <div class="current-year-display" id="current-year" aria-live="polite">1723</div>
         <button type="button" class="year-nav-btn" id="next-year-btn" aria-label="Следующий год" title="Следующий год">
           <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
             <polyline points="9 18 15 12 9 6" />
@@ -252,9 +259,21 @@
         </div>
       </div>
     </footer>
+    <div class="ent-modal-backdrop" id="ent-modal" role="dialog" aria-modal="true" aria-labelledby="ent-modal-title" hidden>
+      <div class="ent-modal-card">
+        <div class="ent-modal-header">
+          <div class="ent-modal-title-wrap">
+            <span class="ent-modal-eyebrow">Режим экзамена</span>
+            <h2 class="ent-modal-title" id="ent-modal-title">Тренировка ЕНТ</h2>
+          </div>
+          <button type="button" class="ent-modal-close" id="ent-modal-close-btn" aria-label="Закрыть тренировку">&times;</button>
+        </div>
+        <div class="ent-modal-body" id="ent-modal-body"></div>
+      </div>
+    </div>
     <div class="app-toast" id="app-toast" role="status" aria-live="polite" hidden></div>
   </div>
-  <script src="data.js"></script>
-  <script src="app.js?v=2"></script>
+  <script src="data.js?v=3"></script>
+  <script src="app.js?v=3"></script>
 </body>
 </html>
